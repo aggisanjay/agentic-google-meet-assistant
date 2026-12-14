@@ -38,24 +38,38 @@ export async function requireSession(
     return;
   }
 
+  let authInfo;
   try {
-    const authInfo = await descopeClient.validateSession(token);
-    if (!authInfo || !authInfo.token) {
-      res.status(401).json({ error: "Unauthorized", success: false });
-      return;
-    }
+    authInfo = await descopeClient.validateSession(token);
+  } catch (error) {
+    // Descope wraps the JOSE exception in an Error in some SDK versions.
+    const expired =
+      error instanceof Error &&
+      (error.name === "JWTExpired" || /\bJWTExpired\b/.test(error.message));
+    res
+      .status(401)
+      .json(
+        expired
+          ? {
+              error: "session expired",
+              code: "SESSION_EXPIRED",
+              success: false,
+            }
+          : { error: "Unauthorized", success: false },
+      );
+    return;
+  }
 
-    const claims = authInfo.token as Record<string, unknown>;
-    const authUserId = String(claims.sub ?? "").trim();
+  const claims = authInfo?.token as Record<string, unknown> | undefined;
+  const authUserId = typeof claims?.sub === "string" ? claims.sub.trim() : "";
+  if (!claims || !authUserId) {
+    res.status(401).json({ error: "Unauthorized", success: false });
+    return;
+  }
 
-    if (!authUserId) {
-      res.status(401).json({ error: "Unauthorized: Missing user identity", success: false });
-      return;
-    }
-
-    const email = typeof claims.email === "string" ? claims.email : undefined;
+  const email = typeof claims.email === "string" ? claims.email : undefined;
+  try {
     const user = await ensureUser({ authUserId, email });
-
     req.userAuth = {
       authUserId,
       email,
@@ -63,10 +77,12 @@ export async function requireSession(
       userId: user.id,
       token: claims,
     };
-
-    next();
-  } catch (err) {
-    console.error("requireSession error:", err);
-    res.status(401).json({ error: "session expired" });
+  } catch {
+    console.error("Authenticated user lookup failed");
+    res
+      .status(503)
+      .json({ error: "Account service unavailable", success: false });
+    return;
   }
+  next();
 }

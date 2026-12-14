@@ -30,6 +30,9 @@ GOOGLE_GEMINI_API_KEY=
 ```
 
 - Set `AI_MODEL` to a supported Mastra provider/model ID and provide that provider's server-side key. The backend also recognizes `OPENAI_API_KEY` and `HF_TOKEN`. Use a tool-capable model.
+- For a Gemini primary, Mastra retries transient failures up to twice in the same model step. It can then try `google/gemini-3.1-flash-lite` with the same Google key. Set `GEMINI_FALLBACK_MODEL` to another tool-capable Gemini model or `off`. Provider quotas and billing still apply.
+- A configured Hugging Face token enables the final fallback. Set `HF_FALLBACK_ENABLED=false` to keep fallback requests off Hugging Face. An HTTP 402 from the Hugging Face router pauses that fallback for 15 minutes per backend process. Check the account's inference credits if you want to use it.
+- After an idle tab resumes, the dashboard uses Descope to refresh an expired session. If refresh also expires, sign in again. The backend continues to require a verified session before any calendar operation. Run `node --test tests/session.test.mjs` in `frontend` with Node 24 to test session handling.
 - Configure the Descope `sign-up-or-in` flow and a Google outbound application matching the connection ID. Allow your frontend origin and its `/dashboard` return URL. Register the redirect URI shown by Descope with your Google OAuth client.
 - Enable Google Calendar API and request access for events and availability, for example `https://www.googleapis.com/auth/calendar.events` and `https://www.googleapis.com/auth/calendar.freebusy`. Guest visibility depends on calendar sharing. Test with accounts you control.
 - For separate email delivery, enable Gmail API and add `https://www.googleapis.com/auth/gmail.send` to the same outbound application. Reconnect Google after changing scopes. The assistant only implements sending. It has no inbox-reading tool.

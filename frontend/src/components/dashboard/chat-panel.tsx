@@ -1,4 +1,5 @@
 "use client";
+import { SessionExpired } from "@/lib/session";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
@@ -118,7 +119,9 @@ export default function ChatPanel({
       if (n === requestNo.current) {
         setCanReview(false);
         setActionError(
-          "Chat is paused until Review is available. Check the backend connection and refresh Review.",
+          e instanceof SessionExpired
+            ? e.message
+            : "Chat is paused until Review is available. Check the backend connection and refresh Review.",
         );
       }
     }
