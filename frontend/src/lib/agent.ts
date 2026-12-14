@@ -1,4 +1,4 @@
-import { apiFetch } from "@/lib/api";
+import { apiFetch, withSession } from "@/lib/api";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
 
@@ -30,7 +30,14 @@ export type TelemetryData = {
 };
 
 export type AgentStreamEvent = {
-  type: "started" | "progress" | "token" | "provenance" | "telemetry" | "completed" | "error";
+  type:
+    | "started"
+    | "progress"
+    | "token"
+    | "provenance"
+    | "telemetry"
+    | "completed"
+    | "error";
   message?: string;
   token?: string;
   provenance?: SourceProvenance;
@@ -86,19 +93,21 @@ export async function streamAgentChat(
       ? Intl.DateTimeFormat().resolvedOptions().timeZone
       : "UTC");
 
-  const res = await fetch(`${API_URL}/api/agent/reviewed-chat`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-      Accept: "text/event-stream",
-    },
-    body: JSON.stringify({
-      ...input,
-      timezone: userTimezone,
+  const res = await withSession(token, (bearer) =>
+    fetch(`${API_URL}/api/agent/reviewed-chat`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${bearer}`,
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+      },
+      body: JSON.stringify({
+        ...input,
+        timezone: userTimezone,
+      }),
+      signal,
     }),
-    signal,
-  });
+  );
 
   if (!res.ok || !res.body) {
     let errorMessage = "Agent request failed";

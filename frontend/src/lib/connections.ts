@@ -12,15 +12,17 @@ export async function fetchCalendarConnection(token: string) {
 }
 
 export async function connectCalendar(token: string) {
-  const refreshToken = getRefreshToken();
-  if (!refreshToken) throw new Error("refreshToken invalid");
-
   const result = await apiFetch<{ url: string }>("/api/connections/connect", {
     method: "POST",
     token,
-    body: {
-      redirectUrl: `${window.location.origin}/dashboard`,
-      refreshToken,
+    body: () => {
+      const refreshToken = getRefreshToken();
+      if (!refreshToken)
+        throw new Error("Please sign in again to connect your calendar.");
+      return {
+        redirectUrl: `${window.location.origin}/dashboard`,
+        refreshToken,
+      };
     },
   });
 

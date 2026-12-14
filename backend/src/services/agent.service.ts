@@ -1,3 +1,4 @@
+import { Mastra } from "@mastra/core/mastra";
 import { Agent } from "@mastra/core/agent";
 import { createAgentMemory } from "../config/memory.js";
 import { getAgentInstructions } from "../config/agent-instructions.js";
@@ -137,28 +138,86 @@ export function modelName(): string {
 
 export function getHfModelName(): string {
   if (process.env.HF_MODEL) {
-    return process.env.HF_MODEL.includes("/")
+    return process.env.HF_MODEL.startsWith("huggingface/")
       ? process.env.HF_MODEL
       : `huggingface/${process.env.HF_MODEL}`;
   }
   return "huggingface/Qwen/Qwen3.8-27B";
 }
 
-export function isRateLimitOrQuotaError(error: unknown): boolean {
-  if (!error) return false;
-  const msg = (
-    error instanceof Error ? error.message : String(error)
-  ).toLowerCase();
-  return (
-    msg.includes("429") ||
-    msg.includes("quota") ||
-    msg.includes("rate limit") ||
-    msg.includes("rate_limit") ||
-    msg.includes("resource_exhausted") ||
-    msg.includes("overloaded") ||
-    msg.includes("too many requests") ||
-    msg.includes("capacity")
-  );
+// The default provider logger includes upstream request bodies and headers.
+// We record classified failures and model IDs without dumping prompts.
+const calendarRuntime = new Mastra({ logger: false });
+const HF_COOLDOWN_MS = 15 * 60 * 1000;
+let hfUnavailableUntil = 0;
+
+function modelPlan(primary: string) {
+  // Keep retries inside the failing model call. Never replay the chat,
+  // its tool calls or its memory writes to switch providers.
+  const models = [{ model: primary, maxRetries: 2 }];
+  const backup =
+    process.env.GEMINI_FALLBACK_MODEL?.trim() ?? "gemini-3.1-flash-lite";
+  if (primary.startsWith("google/gemini-") && backup && backup !== "off") {
+    const model = backup.startsWith("google/") ? backup : `google/${backup}`;
+    if (model !== primary) models.push({ model, maxRetries: 0 });
+  }
+  if (
+    process.env.HF_TOKEN &&
+    process.env.HF_FALLBACK_ENABLED !== "false" &&
+    !primary.startsWith("huggingface/") &&
+    Date.now() >= hfUnavailableUntil
+  ) {
+    models.push({ model: getHfModelName(), maxRetries: 0 });
+  }
+  return models;
+}
+
+function failureDetails(error: unknown) {
+  const api = error as
+    | {
+        statusCode?: number;
+        url?: string;
+        responseHeaders?: Record<string, string>;
+      }
+    | undefined;
+  const status = api?.statusCode;
+  const hfBilling =
+    status === 402 &&
+    (api?.url?.startsWith("https://router.huggingface.co/") ||
+      api?.responseHeaders?.["x-error-code"] === "PrepaidCreditsRequired");
+  if (hfBilling) {
+    hfUnavailableUntil = Date.now() + HF_COOLDOWN_MS;
+    console.warn(
+      "Hugging Face returned 402. Check inference credits. Backup paused for 15 minutes.",
+    );
+    return {
+      category: "billing",
+      message:
+        "AI chat is unavailable. The Hugging Face provider needs credits. Try again later or use Plan and Review.",
+    };
+  }
+  if (status === 402)
+    return {
+      category: "billing",
+      message:
+        "AI chat is unavailable because a provider needs credits. Please contact the app owner.",
+    };
+  if (status === 429)
+    return {
+      category: "rate_limit",
+      message: "AI chat has reached a usage limit. Please try again later.",
+    };
+  if (status === 503 || status === 502 || status === 504)
+    return {
+      category: "busy",
+      message:
+        "The AI service is temporarily busy. Try again shortly or use Plan and Review.",
+    };
+  return {
+    category: "model_error",
+    message:
+      "AI chat could not finish. Check Review for any drafts before trying again.",
+  };
 }
 
 function messageText(content: unknown): string {
@@ -268,7 +327,7 @@ export async function deleteUserThread(
 }
 
 async function runModelStream(
-  model: string,
+  models: ReturnType<typeof modelPlan>,
   input: StreamAgentReplyInput,
   memory: ReturnType<typeof createAgentMemory>,
   telemetry: TelemetryTracker,
@@ -277,10 +336,11 @@ async function runModelStream(
   const timezone = resolveTimezone(input.timezone);
 
   const agent = new Agent({
+    mastra: calendarRuntime,
     id: "meeting-assistant",
     name: "Meeting Assistant",
     instructions: getAgentInstructions(timezone),
-    model,
+    model: models,
     tools: createCalendarTools(input.authUserId, timezone),
     memory,
   });
@@ -297,15 +357,21 @@ async function runModelStream(
   for await (const chunk of result.fullStream) {
     // Detect error chunks emitted by Mastra's stream
     if (chunk.type === "error") {
-      const payloadError =
-        (chunk as any).payload?.error || (chunk as any).error;
-      const errorMsg =
-        payloadError instanceof Error
-          ? payloadError.message
-          : typeof payloadError === "string"
-            ? payloadError
-            : JSON.stringify(payloadError || {});
-      throw new Error(errorMsg || "Stream error occurred");
+      throw chunk.payload.error ?? new Error("Stream error occurred");
+    }
+
+    if (chunk.type === "step-finish") {
+      const id = chunk.payload.metadata?.modelId;
+      const provider = chunk.payload.metadata?.modelProvider;
+      const used = models.find(
+        ({ model }) => model === `${provider}/${id}` || model === id,
+      );
+      if (used) {
+        telemetry.recordModel(used.model);
+        if (used.model !== models[0].model)
+          console.info("Used fallback model", used.model);
+      }
+      continue;
     }
 
     if (chunk.type === "tool-call") {
@@ -389,26 +455,14 @@ export async function streamAgentReply(input: StreamAgentReplyInput) {
 
   const memory = createAgentMemory();
 
-  // Enforce thread ownership validation to prevent cross-user thread hijacking
-  try {
-    const existingThread = await memory.getThreadById({
-      threadId: input.threadId,
-    });
-    if (
-      existingThread &&
-      existingThread.resourceId &&
-      existingThread.resourceId !== input.authUserId
-    ) {
-      throw new Error("Unauthorized: Thread belongs to another user");
-    }
-  } catch (err: any) {
-    if (err?.message?.includes("Unauthorized")) {
-      throw err;
-    }
+  const existingThread = await memory.getThreadById({
+    threadId: input.threadId,
+  });
+  if (existingThread && existingThread.resourceId !== input.authUserId) {
+    throw new Error("Unauthorized: Thread belongs to another user");
   }
-
   const primaryModel = modelName();
-  const hfModel = getHfModelName();
+  const models = modelPlan(primaryModel);
   const telemetry = new TelemetryTracker(
     input.authUserId,
     input.threadId,
@@ -420,84 +474,47 @@ export async function streamAgentReply(input: StreamAgentReplyInput) {
     message: "Agent is planning",
   });
 
-  let finished = false;
   const progress = { staged: false };
-
   try {
-    await runModelStream(primaryModel, input, memory, telemetry, progress);
-    finished = true;
-  } catch (error: any) {
-    const isLimit = isRateLimitOrQuotaError(error);
-    console.warn(
-      `Primary model (${primaryModel}) failed:`,
-      error?.message || error,
-    );
-
-    if (progress.staged) {
-      input.onEvent({
-        type: "error",
-        message:
-          "The response stopped after preparing a draft. Check Review before trying again.",
-      });
-      return;
-    }
-    if (hasHfToken && primaryModel !== hfModel) {
-      input.onEvent({
-        type: "progress",
-        message: "Primary model busy, switching to backup provider...",
-      });
-
-      try {
-        await runModelStream(hfModel, input, memory, telemetry, progress);
-        finished = true;
-      } catch (hfError: any) {
-        telemetry.recordFailure(hfError, "provider_fallback_failure");
-        console.error(
-          `Hugging Face fallback (${hfModel}) failed:`,
-          hfError?.message || hfError,
-        );
-        throw new Error(
-          "The assistant is temporarily busy. Please try again in a moment.",
-        );
-      }
-    } else {
-      telemetry.recordFailure(error, isLimit ? "rate_limit" : "model_error");
-      if (isLimit) {
-        throw new Error(
-          "The assistant is temporarily busy due to rate limits. Please try again shortly.",
-        );
-      }
-      throw error;
-    }
+    await runModelStream(models, input, memory, telemetry, progress);
+  } catch (error) {
+    const failure = failureDetails(error);
+    telemetry.recordFailure(error, failure.category);
+    telemetry.finalize();
+    input.onEvent({
+      type: "error",
+      message: progress.staged
+        ? "The response stopped after preparing a draft. Check Review before trying again."
+        : failure.message,
+    });
+    return;
   }
 
-  if (finished) {
-    const metrics = telemetry.finalize();
-    if (metrics.totalDurationMs) {
-      recordLatencySample(metrics.totalDurationMs);
-    }
+  const metrics = telemetry.finalize();
+  if (metrics.totalDurationMs) {
+    recordLatencySample(metrics.totalDurationMs);
+  }
 
-    input.onEvent({
-      type: "telemetry",
-      telemetry: metrics,
-    });
+  input.onEvent({
+    type: "telemetry",
+    telemetry: metrics,
+  });
 
-    const thread = await memory.getThreadById({
-      threadId: input.threadId,
-      resourceId: input.authUserId,
-    });
+  const thread = await memory.getThreadById({
+    threadId: input.threadId,
+    resourceId: input.authUserId,
+  });
 
-    if (thread && !thread.title?.trim()) {
-      await memory.updateThread({
-        id: thread.id,
-        title: input.message.slice(0, 80),
-        metadata: thread.metadata ?? {},
-      });
-    }
-
-    input.onEvent({
-      type: "completed",
-      message: "done",
+  if (thread && !thread.title?.trim()) {
+    await memory.updateThread({
+      id: thread.id,
+      title: input.message.slice(0, 80),
+      metadata: thread.metadata ?? {},
     });
   }
+
+  input.onEvent({
+    type: "completed",
+    message: "done",
+  });
 }
