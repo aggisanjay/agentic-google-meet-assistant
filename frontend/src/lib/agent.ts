@@ -86,7 +86,7 @@ export async function streamAgentChat(
       ? Intl.DateTimeFormat().resolvedOptions().timeZone
       : "UTC");
 
-  const res = await fetch(`${API_URL}/api/agent/chat`, {
+  const res = await fetch(`${API_URL}/api/agent/reviewed-chat`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
