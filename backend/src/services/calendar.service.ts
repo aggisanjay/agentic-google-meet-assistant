@@ -1,5 +1,5 @@
 import { google, calendar_v3 } from "googleapis";
-import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { getCalendarAccessToken } from "./token.service.js";
 import {
   getDayBoundsInTimezone,
@@ -7,7 +7,10 @@ import {
   doIntervalsOverlap,
   resolveTimezone,
 } from "../utils/timezone.js";
-import type { CalendarEventItem, SourceProvenance } from "../types/provenance.js";
+import type {
+  CalendarEventItem,
+  SourceProvenance,
+} from "../types/provenance.js";
 
 /**
  * Exponential backoff with jitter for transient Google API errors (429, 500, 503).
@@ -57,10 +60,12 @@ async function withCalendarRetry<T>(
 function calendarClient(accessToken: string): calendar_v3.Calendar {
   const auth = new google.auth.OAuth2();
   auth.setCredentials({ access_token: accessToken });
-  return google.calendar({ version: "v3", auth });
+  return google.calendar({ version: "v3", auth, timeout: 30000 });
 }
 
-export async function calendarForUser(authUserId: string): Promise<calendar_v3.Calendar> {
+export async function calendarForUser(
+  authUserId: string,
+): Promise<calendar_v3.Calendar> {
   const accessToken = await getCalendarAccessToken(authUserId);
   return calendarClient(accessToken);
 }
@@ -245,7 +250,10 @@ export async function checkAvailabilityAndConflicts(input: {
     ),
   ]);
 
-  const busySlots = (freebusyRes.data?.calendars?.primary?.busy ?? []).map((b) => ({
+  const primary = freebusyRes.data?.calendars?.primary;
+  if (!primary?.busy || primary.errors?.length)
+    throw new Error("Availability could not be verified");
+  const busySlots = primary.busy.map((b) => ({
     start: b.start ?? null,
     end: b.end ?? null,
   }));
@@ -299,58 +307,20 @@ export async function createMeeting(input: {
   attendeeEmails?: string[];
   description?: string;
   addGoogleMeet?: boolean;
-  idempotencyKey?: string;
+  idempotencyKey: string;
   traceId?: string;
 }) {
   const validation = validateTimeRange(input.startIso, input.endIso);
   if (!validation.valid) {
-    throw new Error(validation.error || "Invalid time range for meeting creation");
+    throw new Error(
+      validation.error || "Invalid time range for meeting creation",
+    );
   }
 
   const calendar = await calendarForUser(input.authUserId);
   const withMeet = input.addGoogleMeet !== false;
-  const requestId = input.idempotencyKey || randomUUID();
-
-  // Reconcile before creating: check if an identical event was created in the last 15 minutes
-  const existingEvents = await withCalendarRetry(() =>
-    calendar.events.list({
-      calendarId: "primary",
-      timeMin: input.startIso,
-      timeMax: input.endIso,
-      singleEvents: true,
-    }),
-  );
-
-  const duplicate = (existingEvents.data.items ?? []).find(
-    (e) =>
-      e.status !== "cancelled" &&
-      e.summary?.trim().toLowerCase() === input.title.trim().toLowerCase() &&
-      (e.start?.dateTime === input.startIso || e.start?.date === input.startIso),
-  );
-
-  if (duplicate) {
-    const prov: SourceProvenance = {
-      sourceType: "calendar_api",
-      verificationStatus: "verified_calendar_fact",
-      calendarId: "primary",
-      retrievalTimestamp: new Date().toISOString(),
-      toolName: "createMeeting",
-      eventId: duplicate.id,
-      start: input.startIso,
-      end: input.endIso,
-      evidenceSummary: `Reconciled duplicate: Event "${input.title}" already exists with ID ${duplicate.id}`,
-      operationStatus: "success",
-      traceId: input.traceId,
-      idempotencyKey: requestId,
-    };
-
-    return {
-      ...formatEvent(duplicate, prov),
-      isReconciledDuplicate: true,
-      inviteEmailsSent: false,
-      googleMeetAdded: Boolean(duplicate.hangoutLink),
-    };
-  }
+  const requestId = input.idempotencyKey;
+  const eventId = createHash("sha256").update(requestId).digest("hex");
 
   // Insert event
   const response = await withCalendarRetry(() =>
@@ -359,11 +329,14 @@ export async function createMeeting(input: {
       sendUpdates: "all",
       conferenceDataVersion: withMeet ? 1 : undefined,
       requestBody: {
+        id: eventId,
         summary: input.title.trim(),
         description: input.description?.trim(),
         start: { dateTime: input.startIso },
         end: { dateTime: input.endIso },
-        attendees: (input.attendeeEmails ?? []).map((email) => ({ email: email.trim() })),
+        attendees: (input.attendeeEmails ?? []).map((email) => ({
+          email: email.trim(),
+        })),
         conferenceData: withMeet
           ? {
               createRequest: {
@@ -374,7 +347,13 @@ export async function createMeeting(input: {
           : undefined,
       },
     }),
-  );
+  ).catch(async (error) => {
+    if (error?.code !== 409 && error?.response?.status !== 409) throw error;
+    const event = await calendar.events.get({ calendarId: "primary", eventId });
+    if (event.data.status === "cancelled" || event.data.id !== eventId)
+      throw error;
+    return event;
+  });
 
   const createdEvent = response.data;
   if (!createdEvent.id) {
@@ -410,6 +389,7 @@ export async function createMeeting(input: {
 export async function rescheduleMeeting(input: {
   authUserId: string;
   eventId: string;
+  etag: string;
   startIso: string;
   endIso: string;
   traceId?: string;
@@ -430,20 +410,27 @@ export async function rescheduleMeeting(input: {
   );
 
   if (!existing.data || existing.data.status === "cancelled") {
-    throw new Error(`Cannot reschedule: Event ${input.eventId} does not exist or has been cancelled`);
+    throw new Error(
+      `Cannot reschedule: Event ${input.eventId} does not exist or has been cancelled`,
+    );
   }
 
   // 2. Patch with new times
-  const response = await withCalendarRetry(() =>
-    calendar.events.patch({
-      calendarId: "primary",
-      eventId: input.eventId,
-      sendUpdates: "all",
-      requestBody: {
-        start: { dateTime: input.startIso },
-        end: { dateTime: input.endIso },
-      },
-    }),
+  const response = await withCalendarRetry(
+    () =>
+      calendar.events.patch(
+        {
+          calendarId: "primary",
+          eventId: input.eventId,
+          sendUpdates: "all",
+          requestBody: {
+            start: { dateTime: input.startIso },
+            end: { dateTime: input.endIso },
+          },
+        },
+        { headers: { "If-Match": input.etag }, retry: false, timeout: 30000 },
+      ),
+    0,
   );
 
   const updated = response.data;
@@ -470,6 +457,7 @@ export async function rescheduleMeeting(input: {
 export async function cancelMeeting(input: {
   authUserId: string;
   eventId: string;
+  etag: string;
   traceId?: string;
 }) {
   const calendar = await calendarForUser(input.authUserId);
@@ -483,19 +471,27 @@ export async function cancelMeeting(input: {
   );
 
   if (!existing.data || existing.data.status === "cancelled") {
-    throw new Error(`Cannot cancel: Event ${input.eventId} does not exist or is already cancelled`);
+    throw new Error(
+      `Cannot cancel: Event ${input.eventId} does not exist or is already cancelled`,
+    );
   }
 
   const eventTitle = existing.data.summary || "(no title)";
-  const eventTime = existing.data.start?.dateTime || existing.data.start?.date || "unknown";
+  const eventTime =
+    existing.data.start?.dateTime || existing.data.start?.date || "unknown";
 
   // 2. Delete event
-  await withCalendarRetry(() =>
-    calendar.events.delete({
-      calendarId: "primary",
-      eventId: input.eventId,
-      sendUpdates: "all",
-    }),
+  await withCalendarRetry(
+    () =>
+      calendar.events.delete(
+        {
+          calendarId: "primary",
+          eventId: input.eventId,
+          sendUpdates: "all",
+        },
+        { headers: { "If-Match": input.etag }, retry: false, timeout: 30000 },
+      ),
+    0,
   );
 
   const provenance: SourceProvenance = {

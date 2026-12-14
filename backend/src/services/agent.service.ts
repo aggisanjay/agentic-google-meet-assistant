@@ -2,16 +2,16 @@ import { Agent } from "@mastra/core/agent";
 import { createAgentMemory } from "../config/memory.js";
 import { getAgentInstructions } from "../config/agent-instructions.js";
 import { createCalendarTools } from "./agent-tools.service.js";
-import {
-  TelemetryTracker,
-  recordLatencySample,
-} from "./telemetry.service.js";
+import { TelemetryTracker, recordLatencySample } from "./telemetry.service.js";
 import { resolveTimezone } from "../utils/timezone.js";
 
 // Intercept requests to Hugging Face router to ensure OpenAI / Cerebras API compatibility:
 // 1. Move any middle system messages (like Mastra working memory) to the top prompt
 // 2. Strip unsupported reasoning_content from prior assistant messages
-if (typeof globalThis.fetch === "function" && !(globalThis as any).__hfFetchPatched) {
+if (
+  typeof globalThis.fetch === "function" &&
+  !(globalThis as any).__hfFetchPatched
+) {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async function (input, init) {
     if (
@@ -32,7 +32,11 @@ if (typeof globalThis.fetch === "function" && !(globalThis as any).__hfFetchPatc
                   : JSON.stringify(msg.content),
               );
             } else {
-              if (msg && typeof msg === "object" && "reasoning_content" in msg) {
+              if (
+                msg &&
+                typeof msg === "object" &&
+                "reasoning_content" in msg
+              ) {
                 delete msg.reasoning_content;
               }
               nonSystemMessages.push(msg);
@@ -54,7 +58,14 @@ if (typeof globalThis.fetch === "function" && !(globalThis as any).__hfFetchPatc
 }
 
 export type AgentEvent = {
-  type: "started" | "progress" | "token" | "provenance" | "telemetry" | "completed" | "error";
+  type:
+    | "started"
+    | "progress"
+    | "token"
+    | "provenance"
+    | "telemetry"
+    | "completed"
+    | "error";
   message?: string;
   token?: string;
   provenance?: unknown;
@@ -86,8 +97,12 @@ function normalizeApiKeys() {
   if (!process.env.GOOGLE_API_KEY && process.env.GOOGLE_GEMINI_API_KEY) {
     process.env.GOOGLE_API_KEY = process.env.GOOGLE_GEMINI_API_KEY;
   }
-  if (!process.env.GOOGLE_GENERATIVE_AI_API_KEY && process.env.GOOGLE_GEMINI_API_KEY) {
-    process.env.GOOGLE_GENERATIVE_AI_API_KEY = process.env.GOOGLE_GEMINI_API_KEY;
+  if (
+    !process.env.GOOGLE_GENERATIVE_AI_API_KEY &&
+    process.env.GOOGLE_GEMINI_API_KEY
+  ) {
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY =
+      process.env.GOOGLE_GEMINI_API_KEY;
   }
   if (!process.env.HF_TOKEN) {
     const hfKey = process.env.HUGGINGFACE_API_KEY || process.env.HF_API_KEY;
@@ -110,7 +125,11 @@ export function modelName(): string {
   ) {
     return "google/gemini-3.5-flash";
   }
-  if (process.env.HF_TOKEN || process.env.HUGGINGFACE_API_KEY || process.env.HF_API_KEY) {
+  if (
+    process.env.HF_TOKEN ||
+    process.env.HUGGINGFACE_API_KEY ||
+    process.env.HF_API_KEY
+  ) {
     return getHfModelName();
   }
   return `openai/${process.env.AI_MODEL ?? "gpt-4o-mini"}`;
@@ -127,7 +146,9 @@ export function getHfModelName(): string {
 
 export function isRateLimitOrQuotaError(error: unknown): boolean {
   if (!error) return false;
-  const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  const msg = (
+    error instanceof Error ? error.message : String(error)
+  ).toLowerCase();
   return (
     msg.includes("429") ||
     msg.includes("quota") ||
@@ -251,6 +272,7 @@ async function runModelStream(
   input: StreamAgentReplyInput,
   memory: ReturnType<typeof createAgentMemory>,
   telemetry: TelemetryTracker,
+  progress: { staged: boolean },
 ): Promise<{ tokenCount: number }> {
   const timezone = resolveTimezone(input.timezone);
 
@@ -275,7 +297,8 @@ async function runModelStream(
   for await (const chunk of result.fullStream) {
     // Detect error chunks emitted by Mastra's stream
     if (chunk.type === "error") {
-      const payloadError = (chunk as any).payload?.error || (chunk as any).error;
+      const payloadError =
+        (chunk as any).payload?.error || (chunk as any).error;
       const errorMsg =
         payloadError instanceof Error
           ? payloadError.message
@@ -297,6 +320,17 @@ async function runModelStream(
     if (chunk.type === "tool-result") {
       const toolResult = (chunk as any).payload?.result;
       if (toolResult && typeof toolResult === "object") {
+        if (toolResult.status === "pending" && toolResult.actionId) {
+          progress.staged = true;
+          input.onEvent({ type: "progress", message: "Draft ready in Review" });
+        }
+        for (const meeting of toolResult.meetings ?? []) {
+          if (meeting.provenance)
+            input.onEvent({
+              type: "provenance",
+              provenance: meeting.provenance,
+            });
+        }
         if (toolResult.provenance) {
           input.onEvent({
             type: "provenance",
@@ -325,7 +359,8 @@ async function runModelStream(
   }
 
   // Record approximate token usage: input words * 1.3, output tokens
-  const estimatedInputTokens = Math.round(input.message.split(/\s+/).length * 1.5) + 350;
+  const estimatedInputTokens =
+    Math.round(input.message.split(/\s+/).length * 1.5) + 350;
   telemetry.recordTokens(estimatedInputTokens, tokenCount);
 
   return { tokenCount };
@@ -359,7 +394,11 @@ export async function streamAgentReply(input: StreamAgentReplyInput) {
     const existingThread = await memory.getThreadById({
       threadId: input.threadId,
     });
-    if (existingThread && existingThread.resourceId && existingThread.resourceId !== input.authUserId) {
+    if (
+      existingThread &&
+      existingThread.resourceId &&
+      existingThread.resourceId !== input.authUserId
+    ) {
       throw new Error("Unauthorized: Thread belongs to another user");
     }
   } catch (err: any) {
@@ -370,7 +409,11 @@ export async function streamAgentReply(input: StreamAgentReplyInput) {
 
   const primaryModel = modelName();
   const hfModel = getHfModelName();
-  const telemetry = new TelemetryTracker(input.authUserId, input.threadId, primaryModel);
+  const telemetry = new TelemetryTracker(
+    input.authUserId,
+    input.threadId,
+    primaryModel,
+  );
 
   input.onEvent({
     type: "started",
@@ -378,14 +421,26 @@ export async function streamAgentReply(input: StreamAgentReplyInput) {
   });
 
   let finished = false;
+  const progress = { staged: false };
 
   try {
-    await runModelStream(primaryModel, input, memory, telemetry);
+    await runModelStream(primaryModel, input, memory, telemetry, progress);
     finished = true;
   } catch (error: any) {
     const isLimit = isRateLimitOrQuotaError(error);
-    console.warn(`Primary model (${primaryModel}) failed:`, error?.message || error);
+    console.warn(
+      `Primary model (${primaryModel}) failed:`,
+      error?.message || error,
+    );
 
+    if (progress.staged) {
+      input.onEvent({
+        type: "error",
+        message:
+          "The response stopped after preparing a draft. Check Review before trying again.",
+      });
+      return;
+    }
     if (hasHfToken && primaryModel !== hfModel) {
       input.onEvent({
         type: "progress",
@@ -393,12 +448,17 @@ export async function streamAgentReply(input: StreamAgentReplyInput) {
       });
 
       try {
-        await runModelStream(hfModel, input, memory, telemetry);
+        await runModelStream(hfModel, input, memory, telemetry, progress);
         finished = true;
       } catch (hfError: any) {
         telemetry.recordFailure(hfError, "provider_fallback_failure");
-        console.error(`Hugging Face fallback (${hfModel}) failed:`, hfError?.message || hfError);
-        throw new Error("The assistant is temporarily busy. Please try again in a moment.");
+        console.error(
+          `Hugging Face fallback (${hfModel}) failed:`,
+          hfError?.message || hfError,
+        );
+        throw new Error(
+          "The assistant is temporarily busy. Please try again in a moment.",
+        );
       }
     } else {
       telemetry.recordFailure(error, isLimit ? "rate_limit" : "model_error");

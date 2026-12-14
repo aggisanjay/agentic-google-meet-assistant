@@ -101,3 +101,14 @@ describe("Timezone Utilities", () => {
     ).toBe(false);
   });
 });
+
+it.each([
+  ["2027-03-14", 23],
+  ["2027-11-07", 25],
+] as const)("measures New York day %s correctly", (day, hours) => {
+  const { startIso, endIso } = getDayBoundsInTimezone(
+    "America/New_York",
+    new Date(day + "T12:00:00Z"),
+  );
+  expect(Date.parse(endIso) + 1 - Date.parse(startIso)).toBe(hours * 3600000);
+});

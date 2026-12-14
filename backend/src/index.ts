@@ -1,4 +1,6 @@
 import "dotenv/config";
+import { assistant } from "./routes/assistant.routes.js";
+import { startWorker } from "./services/actions.js";
 import cors from "cors";
 import express, { Request, Response, NextFunction } from "express";
 import { randomUUID } from "node:crypto";
@@ -63,6 +65,7 @@ app.get("/ready", async (_req, res) => {
 
 app.use("/api/connections", connectionRouter);
 app.use("/api/agent", agentRoutes);
+app.use("/api/assistant", assistant);
 
 mountMcpServer(app);
 
@@ -83,5 +86,6 @@ app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
 });
 
 app.listen(port, () => {
+  if (process.env.DATABASE_URL) startWorker();
   console.log(`Agentic Calendar App is running on port: ${port}`);
 });

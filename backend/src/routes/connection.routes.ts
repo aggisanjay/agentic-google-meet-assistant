@@ -33,10 +33,10 @@ connectionRouter.post("/connect", async (req, res) => {
       return;
     }
 
-    const redirectUrl =
-      typeof req.body?.redirectUrl === "string"
-        ? req.body.redirectUrl
-        : `${process.env.APP_URL ?? "http://localhost:3000"}/dashboard`;
+    const redirectUrl = new URL(
+      "/dashboard",
+      process.env.APP_URL ?? "http://localhost:3000",
+    ).href;
 
     const result = await createCalendarConnectUrl({
       userId: auth.userId,

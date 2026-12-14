@@ -1,84 +1,53 @@
 "use client";
-
-import ChatPanel from "@/components/dashboard/chat-panel";
-import ConnectionsPanel from "@/components/dashboard/connection-panel";
-import { Button } from "@/components/ui/button";
-import { useDescope, useSession, useUser } from "@descope/nextjs-sdk/client";
-import { LoaderCircle, LogOut } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useDescope, useSession, useUser } from "@descope/nextjs-sdk/client";
+import ChatPanel from "@/components/dashboard/chat-panel";
+import Link from "next/link";
 
-const styles = {
-  loadingShell:
-  "app-shell-bg flex h-svh items-center justify-center text-sm text-[var(--lp-mute)] font-mono gap-2",
-  shell: "app-shell-bg min-h-svh text-foreground",
-  userLabel: "mb-2 truncate px-2 text-xs font-mono text-[var(--lp-mute)]",
-  logoutBtn:
-  "w-full justify-start gap-2 rounded-xl text-xs text-[var(--lp-mute)] hover:bg-white/[0.06] hover:text-white transition-colors",
-  logoutIcon: "size-3.5 text-[var(--lp-mute)]",
-} as const;
-
-function DashboardPage() {
+function SignedIn() {
+  const { sessionToken, isAuthenticated, isSessionLoading } = useSession();
+  const { user } = useUser();
   const sdk = useDescope();
   const router = useRouter();
-  const { isAuthenticated, sessionToken, isSessionLoading } = useSession();
-  const { user, isUserLoading } = useUser();
-  const [loggingOut, setLoggingout] = useState(false);
-
+  const [error, setError] = useState("");
   useEffect(() => {
-    if (!isSessionLoading && !isAuthenticated) {
-      router.replace("/sign-in");
-    }
+    if (!isSessionLoading && !isAuthenticated) router.replace("/sign-in");
   }, [isSessionLoading, isAuthenticated, router]);
-
-  const label = user?.email || user?.name || "Signed in User";
-
-  async function handleLogout() {
-    if (loggingOut) return;
-    setLoggingout(true);
-
-    try {
-      await sdk.logout();
-      router.replace("/sign-in");
-      router.refresh();
-    } catch {
-      setLoggingout(false);
-    }
-  }
-
-  if (!isAuthenticated || !sessionToken) {
-    return (
-      <div className={styles.loadingShell}>
-        <LoaderCircle className="size-4 animate-spin text-[rgb(var(--lp-green))]" />
-        Checking session...
-      </div>
-    );
-  }
-
+  if (!sessionToken || !isAuthenticated)
+    return <main className="auth-shell">Checking session…</main>;
   return (
-    <div className={styles.shell}>
+    <>
+      {error && (
+        <p role="alert" className="notice">
+          {error}
+        </p>
+      )}
       <ChatPanel
+        key={user?.userId}
         sessionToken={sessionToken}
-        connections={<ConnectionsPanel sessionToken={sessionToken} />}
-        footer={
-          <>
-            <div className={styles.userLabel}>
-              {isUserLoading ? "Loading..." : label}
-            </div>
-            <Button
-              variant="ghost"
-              className={styles.logoutBtn}
-              disabled={loggingOut}
-              onClick={() => handleLogout()}
-            >
-              <LogOut className={styles.logoutIcon} />
-              {loggingOut ? "Logging out..." : "Log out"}
-            </Button>
-          </>
-        }
+        name={user?.name || user?.email || "My account"}
+        onLogout={async () => {
+          try {
+            await sdk.logout();
+            router.replace("/sign-in");
+            router.refresh();
+          } catch {
+            setError("Sign out failed. Please try again.");
+          }
+        }}
       />
-    </div>
+    </>
   );
 }
-
-export default DashboardPage;
+export default function Dashboard() {
+  return process.env.NEXT_PUBLIC_DESCOPE_PROJECT_ID ? (
+    <SignedIn />
+  ) : (
+    <main className="auth-shell">
+      <Link className="primary" href="/sign-in">
+        Set up sign-in
+      </Link>
+    </main>
+  );
+}

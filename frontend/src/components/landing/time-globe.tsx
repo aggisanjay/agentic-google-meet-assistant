@@ -43,22 +43,22 @@ export function TimeGlobe() {
   const conv = useMemo(() => {
     if (now == null) return null;
     // "tomorrow 10:00" in the selected city, shown in the visitor's own timezone
-    const n = new Date(now + 86400000);
+    const n = new Date(now);
     const parts = new Intl.DateTimeFormat("en-CA", { timeZone: city.tz, year: "numeric", month: "numeric", day: "numeric" }).formatToParts(n);
     const g = (t: string) => Number(parts.find((p) => p.type === t)!.value);
-    const utc = zonedToUtc(g("year"), g("month") - 1, g("day"), 10, 0, city.tz);
+    const utc = zonedToUtc(g("year"), g("month") - 1, g("day")+1, 10, 0, city.tz);
     return { theirs: fmtTime(utc, city.tz), mine: fmtTime(utc, myTz), dayMine: fmtDay(utc, myTz), dayTheirs: fmtDay(utc, city.tz) };
   }, [now, city, myTz]);
 
   return (
-    <section id="time" className="relative mx-auto w-full max-w-[1280px] px-5 py-28 sm:px-8 sm:py-36" aria-label="Timezone engine">
+    <section id="time" className="relative mx-auto w-full max-w-[1280px] px-5 py-28 sm:px-8 sm:py-36" aria-label="World clock">
       <div className="grid items-center gap-12 lg:grid-cols-12">
-        <div className="lg:col-span-5">
+        <div className={live?"lg:col-span-5":"lg:col-span-12 w-full max-w-[720px] mx-auto"}>
           <Reveal>
-            <p className="eyebrow mb-4">Timezone engine</p>
+            <p className="eyebrow mb-4">World clock</p>
             <h2 className="display text-[clamp(2.1rem,4vw,3.6rem)] text-white [text-wrap:balance]">Every city on its own clock.</h2>
             <p className="mt-5 text-[17px] leading-relaxed text-[var(--lp-mute)]">
-              Attendees are resolved to IANA timezones, and DST is handled by the platform, not by hand-written offsets. The globe below is live: the shaded side is where it is night right now.
+              Pick a city to see what 10 AM there tomorrow means for you. Local clocks adjust for daylight saving time.
             </p>
           </Reveal>
 
@@ -91,18 +91,18 @@ export function TimeGlobe() {
               <ArrowRight className="h-5 w-5 text-[rgb(var(--lp-green))]" />
               <div>
                 <div className="display text-[2.4rem] text-[rgb(var(--lp-green))] tabular-nums">{conv?.mine ?? "--:--"}</div>
-                <div className="mono text-[11px] text-[var(--lp-mute)]">{myTz.replace("_", " ")} · {conv?.dayMine}</div>
+                <div className="mono text-[11px] text-[var(--lp-mute)]">{myTz.replaceAll("_", " ")} · {conv?.dayMine}</div>
               </div>
             </div>
           </div>
         </div>
 
-        <div className="mx-auto w-full max-w-[620px] lg:col-span-7">
+        <div className={live?"mx-auto w-full max-w-[620px] lg:col-span-7":"hidden"}>
         <div ref={ref} className="relative aspect-square w-full">
           <div className="pointer-events-none absolute inset-[8%] -z-10 rounded-full bg-[radial-gradient(closest-side,rgba(43,217,138,0.10),transparent)]" />
           {!live && (
             <div className="absolute inset-[6%] grid place-items-center rounded-full border hairline" role="img" aria-label="Globe preview unavailable. Use the city list.">
-              <span className="eyebrow">3D globe disabled</span>
+              <span className="eyebrow">Local times · Updated every minute</span>
             </div>
           )}
           {live && (
