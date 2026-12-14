@@ -84,6 +84,11 @@ export class TelemetryTracker {
     };
   }
 
+  recordModel(model: string): void {
+    this.telemetry.model = model;
+    this.telemetry.provider = model.split("/")[0];
+  }
+
   recordFirstToken(): void {
     if (!this.telemetry.firstTokenTime) {
       this.telemetry.firstTokenTime = performance.now();
@@ -150,6 +155,7 @@ export class TelemetryTracker {
         estimatedCostUsd: this.telemetry.estimatedCostUsd ?? null,
         costStatus: this.telemetry.costStatus,
         status: this.telemetry.status,
+        errorCategory: this.telemetry.errorCategory,
       }),
     );
 
