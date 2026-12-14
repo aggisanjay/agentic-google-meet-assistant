@@ -36,10 +36,7 @@ export async function createCalendarConnectUrl(input: {
   );
 
   if (!response.ok || !response.data?.url) {
-    console.error("descopeClient.outbound.connect failed:", response);
-    throw new Error(
-      `could not start connection: ${JSON.stringify(response.error ?? response)}`,
-    );
+    throw new Error("Google connection failed. Check the outbound app configuration and sign in again.");
   }
 
   await upsertCalendarConnection({ userId: input.userId, status: "pending" });

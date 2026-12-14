@@ -79,6 +79,14 @@ declare module "lucide-react" {
   export const TriangleAlert: Icon;
   export const Gauge: Icon;
   export const Mail: Icon;
+  export const Mic: Icon;
+  export const Square: Icon;
+  export const Menu: Icon;
+  export const Inbox: Icon;
+  export const MessagesSquare: Icon;
+  export const AudioLines: Icon;
+  export const CalendarPlus: Icon;
+  export const CheckCheck: Icon;
   export const GitBranch: Icon;
   export const Minus: Icon;
   export const Github: Icon;

@@ -1,723 +1,637 @@
 "use client";
-
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  ArrowRight,
   ArrowUp,
-  LoaderCircle,
-  MessageSquarePlus,
-  Sparkles,
-  Trash2,
-  ShieldCheck,
+  CalendarDays,
+  Check,
+  ChevronRight,
   Clock,
-  Zap,
-  CheckCircle2,
-  AlertCircle,
+  Inbox,
+  LogOut,
+  Mail,
+  Menu,
+  MessagesSquare,
+  Plus,
+  RefreshCw,
+  Square,
+  Trash2,
+  Users,
   X,
-  ChevronDown,
-  ChevronUp,
-  Video,
 } from "lucide-react";
+import { Brand, Star } from "@/components/brand";
+import { Landscape } from "@/components/landscape";
 import {
-  FormEvent,
-  KeyboardEvent,
-  ReactNode,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
-import { Button } from "../ui/button";
-import { Separator } from "../ui/separator";
+  connectCalendar,
+  fetchCalendarConnection,
+  refreshCalendarConnection,
+} from "@/lib/connections";
 import {
   deleteThread,
   listThreads,
   loadThread,
   streamAgentChat,
-  ThreadSummary,
-  SourceProvenance,
-  TelemetryData,
+  type ThreadMessage,
+  type ThreadSummary,
 } from "@/lib/agent";
-import { ScrollArea } from "../ui/scroll-area";
-import { Textarea } from "../ui/textarea";
-import { cn } from "@/lib/utils";
+import {
+  active,
+  datetime,
+  message,
+  request,
+  zone,
+  type Action,
+  type Meeting,
+} from "@/lib/assistant";
 import { MarkdownMessage } from "./markdown-message";
+import { ActionCard, DraftForm } from "./drafts";
+import { Voice } from "./voice";
+import "./desk.css";
 
-const styles = {
-  root: "lp flex h-svh overflow-hidden bg-[#07090a] text-[#e8efea]",
-  overlay: "fixed inset-0 z-30 bg-black/60 backdrop-blur-sm md:hidden",
-  aside:
-  "fixed inset-y-0 left-0 z-40 flex w-[18.5rem] flex-col border-r hairline bg-[#090d0e]/95 backdrop-blur-xl transition-transform md:static md:translate-x-0",
-  asideOpen: "translate-x-0",
-  asideClosed: "-translate-x-full",
-  brandRow: "flex items-center justify-between gap-2 px-4 pt-4 pb-3",
-  brandLeft: "flex min-w-0 items-center gap-2.5",
-  brandIcon:
-  "flex size-8 shrink-0 items-center justify-center rounded-lg bg-[rgb(var(--lp-green))] text-[#04130b] shadow-sm",
-  brandIconSvg: "size-4",
-  brandText: "min-w-0",
-  brandTitle: "font-sans text-[15px] font-semibold tracking-tight text-white",
-  brandSubtitle: "truncate text-[11px] font-mono text-[var(--lp-mute)]",
-  mobileCloseBtn: "md:hidden",
-  topActions: "space-y-3 px-3 pb-3",
-  newChatBtn:
-  "w-full justify-start gap-2 rounded-xl border hairline bg-white/[0.04] text-[13px] font-medium text-[#e8efea] shadow-xs hover:bg-white/[0.08] hover:text-white transition-all",
-  newChatIcon: "size-3.5",
-  separator: "border-white/10 opacity-70",
-  chatsSection: "flex min-h-0 flex-1 flex-col px-2 pt-3",
-  chatsTitle: "mb-2 px-2 text-[11px] font-mono font-medium uppercase tracking-[0.16em] text-[var(--lp-mute)]",
-  chatsScroll: "min-h-0 flex-1 px-1 pb-3",
-  chatsEmpty: "px-2 py-3 text-xs leading-relaxed text-[var(--lp-mute)]",
-  threadList: "space-y-1",
-  threadTitle: "line-clamp-2 text-[13px] font-medium leading-snug",
-  threadTime: "mt-0.5 block text-[11px] font-mono text-[var(--lp-mute)]",
-  footer: "mt-auto border-t hairline p-3",
-  main: "relative flex min-w-0 flex-1 flex-col bg-[#07090a]",
-  header:
-  "flex h-14 shrink-0 items-center justify-between border-b hairline bg-[#07090a]/80 px-4 backdrop-blur-md md:px-6",
-  headerLeft: "flex min-w-0 items-center gap-3",
-  headerTitle: "truncate text-sm font-semibold text-white",
-  headerSubtitle: "truncate text-xs text-[var(--lp-mute)]",
-  timezonePill:
-  "hidden sm:flex items-center gap-1.5 rounded-full border hairline bg-white/[0.03] px-3 py-1 text-xs text-[var(--lp-mute)] font-mono",
-  chatColumn: "relative flex min-h-0 flex-1 flex-col",
-  messagesScroll: "h-full min-h-0 flex-1",
-  messagesInner: "mx-auto w-full max-w-3xl px-4 py-8 sm:px-6",
-  emptyState:
-    "flex min-h-[52vh] flex-col items-center justify-center text-center",
-  emptyIcon:
-  "mb-5 flex size-12 items-center justify-center rounded-2xl bg-[rgb(var(--lp-green))]/10 border border-[rgb(var(--lp-green))]/25 text-[rgb(var(--lp-green))] shadow-sm",
-  emptyIconSvg: "size-5",
-  emptyTitle: "display text-3xl font-semibold tracking-tight text-white sm:text-4xl",
-  emptyCopy: "mt-3 max-w-md text-sm leading-relaxed text-[var(--lp-mute)]",
-  suggestions: "mt-8 flex flex-wrap justify-center gap-2 max-w-2xl",
-  suggestionBtn: "rounded-full border hairline bg-white/[0.03] px-3.5 py-1.5 text-xs text-[#b9c6bf] hover:text-white hover:bg-white/[0.08] hover:border-white/20 transition-all active:scale-95",
-  messageList: "space-y-5",
-  statusRow: "flex items-center gap-2 text-xs font-mono text-[var(--lp-mute)] py-2",
-  statusIconSm: "size-3.5 animate-spin text-[rgb(var(--lp-green))]",
-  messageRow: "message-enter flex flex-col w-full min-w-0",
-  messageRowUser: "items-end",
-  messageRowAssistant: "items-start",
-  bubble:
-    "min-w-0 max-w-[min(100%,42rem)] overflow-hidden break-words [overflow-wrap:anywhere]",
-  bubbleUser:
-  "rounded-2xl rounded-br-md bg-[#e8efea] px-4 py-2.5 text-[14.5px] text-[#07090a] font-normal shadow-sm",
-  bubbleAssistant:
-  "rounded-2xl rounded-bl-md border hairline bg-white/[0.035] px-4 py-3 text-[#dbe5df] shadow-xs",
-  bubbleSystem: "rounded-2xl border hairline bg-white/[0.02] px-4 py-2.5 text-[13px] text-[var(--lp-mute)] font-mono",
-  thinking: "inline-flex items-center gap-2 text-xs font-mono text-[var(--lp-mute)]",
-  userText: "whitespace-pre-wrap text-[14.5px] leading-relaxed",
-  composerWrap:
-  "shrink-0 border-t hairline bg-[#07090a]/85 px-4 py-4 backdrop-blur-md sm:px-6",
-  composerForm:
-  "composer-glow mx-auto flex w-full max-w-3xl items-end gap-2 rounded-2xl border hairline bg-white/[0.03] p-2.5 transition-all focus-within:border-white/20",
-  composerInput:
-  "max-h-40 min-h-[44px] flex-1 resize-none border-0 bg-transparent px-3 py-2.5 text-[14.5px] text-[#e8efea] placeholder:text-[var(--lp-mute)] shadow-none focus-visible:ring-0",
-  sendBtn: "mb-0.5 size-10 shrink-0 rounded-xl bg-[rgb(var(--lp-green))] text-[#04130b] hover:brightness-110 active:scale-95 transition-all shadow-sm",
-  stopBtn: "mb-0.5 size-10 shrink-0 rounded-xl bg-[rgb(var(--lp-red))] text-white hover:brightness-110 active:scale-95 transition-all",
-  sendIcon: "size-4",
-  sendIconSpin: "size-4 animate-spin",
-  provenanceWrap: "mt-2.5 flex flex-wrap items-center gap-2",
-  provenanceBadge:
-  "inline-flex items-center gap-1.5 rounded-full border border-[rgb(var(--lp-green))]/30 bg-[rgb(var(--lp-green))]/[0.08] px-2.5 py-1 text-[11px] font-mono text-[rgb(var(--lp-green))]",
-  provenanceCalculatedBadge:
-  "inline-flex items-center gap-1.5 rounded-full border border-[rgb(var(--lp-amber))]/30 bg-[rgb(var(--lp-amber))]/[0.08] px-2.5 py-1 text-[11px] font-mono text-[rgb(var(--lp-amber))]",
-  telemetryBadge:
-  "inline-flex items-center gap-1 rounded-full border hairline bg-white/[0.03] px-2.5 py-1 text-[10px] text-[var(--lp-mute)] font-mono",
-} as const;
-
-type Props = {
-  sessionToken: string;
-  connections?: ReactNode;
-  footer?: ReactNode;
-};
-
-type Message = {
-  id: string;
-  role: "user" | "assistant" | "system";
-  content: string;
-  provenances?: SourceProvenance[];
-  telemetry?: TelemetryData;
-};
-
-const WELCOME =
-  "Connect Google Calendar, then ask about today's agenda, check availability, create a Meet, or reschedule something.";
-
-const SUGGESTIONS = [
-  "What's on today?",
-  "Find a free slot tomorrow afternoon",
-  "Schedule Team Sync with alice@example.com tomorrow at 3pm",
-  "Do I have any conflicts on Friday?",
+const tabs = ["Assistant", "Plan", "Email", "Review", "Agenda"] as const;
+type Tab = (typeof tabs)[number];
+const icons = [MessagesSquare, CalendarDays, Mail, Inbox, Clock];
+const prompts = [
+  "What’s on my calendar today?",
+  "Find a time for my team next week",
+  "Draft an agenda for my next meeting",
 ];
-
-function WelcomeMessage(): Message {
-  return {
-    id: "welcome",
-    role: "assistant",
-    content: WELCOME,
-  };
-}
-
-function ChatPanel({ sessionToken, connections, footer }: Props) {
-  const [threadId, setThreadId] = useState(() => crypto.randomUUID());
-  const [messages, setMessages] = useState<Message[]>([WelcomeMessage()]);
+type Props = { sessionToken: string; name: string; onLogout: () => void };
+export default function ChatPanel({
+  sessionToken: token,
+  name,
+  onLogout,
+}: Props) {
+  const [tab, select] = useState<Tab>("Assistant");
+  const [menu, showMenu] = useState(false);
+  const [connected, connect] = useState<boolean>();
+  const [working, setWorking] = useState(false);
+  const [actions, setActions] = useState<Action[]>([]);
+  const [meetings, setMeetings] = useState<Meeting[]>();
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
-  const [prompt, setPrompt] = useState("");
+  const [thread, setThread] = useState("");
+  const [messages, setMessages] = useState<ThreadMessage[]>([]);
+  const [trace, setTrace] = useState<string[]>([]);
+  const [text, setText] = useState("");
+  const [error, setError] = useState("");
+  const [agendaError, setAgendaError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [changing, setChanging] = useState(false);
   const [running, setRunning] = useState(false);
-  const [loadingThread, setLoadingThread] = useState(false);
-  const [deletingThreadId, setDeletingThreadId] = useState<string | null>(null);
-  const [progress, setProgress] = useState<string | null>(null);
-  const [expandedProv, setExpandedProv] = useState<Record<string, boolean>>({});
-
-  const abortControllerRef = useRef<AbortController | null>(null);
-  const userTimezone =
-    typeof Intl !== "undefined"
-      ? Intl.DateTimeFormat().resolvedOptions().timeZone
-      : "UTC";
-
-  const showEmpty =
-    messages.length === 1 && messages[0]?.id === "welcome" && !running;
-
-  const bottomRef = useRef<HTMLDivElement>(null);
-
+  const [loading, setLoading] = useState(false);
+  const stream = useRef<AbortController | null>(null);
+  const end = useRef<HTMLDivElement>(null);
+  const prompt = useRef<HTMLTextAreaElement>(null);
+  const requestNo = useRef(0);
+  const pending = actions.filter((a) => a.status === "pending");
+  const open = actions.filter(active);
   const refreshThreads = useCallback(async () => {
     try {
-      const data = await listThreads(sessionToken);
-      setThreads(data.threads);
-    } catch { }
-  }, [sessionToken]);
-
-  useEffect(() => {
-    refreshThreads();
-  }, [refreshThreads]);
-
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, progress]);
-
-  async function handleDeleteThread(targetThreadId: string, e: React.MouseEvent) {
-    e.stopPropagation();
-    if (deletingThreadId || running) return;
-
-    setDeletingThreadId(targetThreadId);
-    try {
-      await deleteThread(sessionToken, targetThreadId);
-      setThreads((current) => current.filter((t) => t.id !== targetThreadId));
-
-      if (threadId === targetThreadId) {
-        startNewChat();
-      }
-    } catch (err) {
-      console.error("Failed to delete chat thread:", err);
-    } finally {
-      setDeletingThreadId(null);
-    }
-  }
-
-  function startNewChat() {
-    if (running) {
-      handleStopGenerating();
-    }
-    setThreadId(crypto.randomUUID());
-    setMessages([WelcomeMessage()]);
-    setPrompt("");
-  }
-
-  async function resumeThread(nextThreadId: string) {
-    if (running || loadingThread || nextThreadId === threadId) return;
-    setLoadingThread(true);
-    setProgress(null);
-
-    try {
-      const data = await loadThread(sessionToken, nextThreadId);
-      setThreadId(data.threadId);
-      setMessages(
-        data.messages.length > 0
-          ? data.messages.map((m) => ({
-            id: m.id,
-            role: m.role,
-            content: m.content,
-            provenances: m.provenance,
-            telemetry: m.telemetry,
-          }))
-          : [WelcomeMessage()],
-      );
-      setPrompt("");
+      setThreads((await listThreads(token)).threads);
     } catch {
-      setMessages((current) => [
-        ...current,
-        {
-          id: crypto.randomUUID(),
-          role: "system",
-          content: "Could not load the chat conversation.",
-        },
-      ]);
+      setError("Conversation history is unavailable.");
+    }
+  }, [token]);
+  const refreshAgenda = useCallback(async () => {
+    try {
+      setMeetings(
+        (await request<{ meetings: Meeting[] }>(token, "agenda")).meetings,
+      );
+      setAgendaError("");
+    } catch (e) {
+      setAgendaError(message(e));
+    }
+  }, [token]);
+  const refresh = useCallback(async () => {
+    const n = ++requestNo.current;
+    try {
+      const data = await request<{ actions: Action[] }>(token, "actions");
+      if (n === requestNo.current) {
+        setActions(data.actions);
+        setActionError("");
+      }
+    } catch (e) {
+      if (n === requestNo.current) setActionError(message(e));
+    }
+  }, [token]);
+  const check = useCallback(
+    async (force = false) => {
+      setWorking(true);
+      try {
+        let status = (await fetchCalendarConnection(token)).status;
+        if (status === "pending" || force) {
+          await refreshCalendarConnection(token);
+          status = (await fetchCalendarConnection(token)).status;
+        }
+        connect(status === "connected");
+        if (status === "connected") void refreshAgenda();
+        else setMeetings([]);
+      } catch (e) {
+        setError(message(e));
+        connect(false);
+      } finally {
+        setWorking(false);
+      }
+    },
+    [token, refreshAgenda],
+  );
+  useEffect(() => {
+    void check();
+    void refresh();
+    void refreshThreads();
+  }, [check, refresh, refreshThreads]);
+  useEffect(() => () => stream.current?.abort(), []);
+  const latest = actions.find((a) => a.status === "completed")?.id;
+  const fast = actions.some(
+    (a) =>
+      a.status === "running" ||
+      (a.status === "queued" &&
+        Date.parse(a.run_at || "") <= Date.now() + 30000),
+  );
+  useEffect(() => {
+    const tick = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    const timer = setInterval(tick, fast ? 2500 : 20000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [refresh, fast]);
+  useEffect(() => {
+    if (latest && connected) void refreshAgenda();
+  }, [latest, connected, refreshAgenda]);
+  useEffect(() => {
+    if (messages.length && tab === "Assistant")
+      end.current?.scrollIntoView({ block: "nearest" });
+  }, [messages, trace, tab]);
+  function go(t: Tab) {
+    select(t);
+    setError("");
+    showMenu(false);
+    if (t === "Review") void refresh();
+    if (t === "Agenda" && connected) void refreshAgenda();
+  }
+  function newChat() {
+    if (running || loading) return;
+    setThread("");
+    setMessages([]);
+    setTrace([]);
+    setText("");
+    go("Assistant");
+  }
+  async function resume(id: string) {
+    if (running || loading) return;
+    setLoading(true);
+    go("Assistant");
+    try {
+      const result = await loadThread(token, id);
+      setThread(id);
+      setMessages(result.messages);
+      setTrace([]);
+      setText("");
+    } catch (e) {
+      setError(message(e));
     } finally {
-      setLoadingThread(false);
+      setLoading(false);
     }
   }
-
-  function handleStopGenerating() {
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-      abortControllerRef.current = null;
+  async function remove(id: string) {
+    if (
+      !confirm(
+        "Delete this conversation? Pending actions will remain in Review.",
+      )
+    )
+      return;
+    try {
+      await deleteThread(token, id);
+      if (id === thread) newChat();
+      await refreshThreads();
+    } catch (e) {
+      setError(message(e));
     }
-    setRunning(false);
-    setProgress(null);
   }
-
-  async function sendMessage(text: string) {
-    const trimmed = text.trim();
-    if (!trimmed || running || loadingThread) return;
-
-    const assistantId = crypto.randomUUID();
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-
-    setMessages((current) => [
-      ...current,
-      {
-        id: crypto.randomUUID(),
-        role: "user",
-        content: trimmed,
-      },
-      {
-        id: assistantId,
-        role: "assistant",
-        content: "",
-        provenances: [],
-      },
-    ]);
-
-    setPrompt("");
+  async function decide(id: string, decision: "approve" | "reject") {
+    if (changing) return;
+    setChanging(true);
+    setError("");
+    try {
+      await request(token, "actions/" + id + "/" + decision, {});
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      await refresh();
+      setChanging(false);
+    }
+  }
+  async function send() {
+    const value = text.trim();
+    if (!value || running || loading) return;
+    const threadId = thread || crypto.randomUUID(),
+      id = crypto.randomUUID();
+    setThread(threadId);
+    setError("");
+    setText("");
     setRunning(true);
-    setProgress(null);
-
+    setTrace([]);
+    setMessages((prev) => [
+      ...prev,
+      { id: crypto.randomUUID(), role: "user", content: value },
+      { id, role: "assistant", content: "" },
+    ]);
+    const controller = new AbortController();
+    stream.current = controller;
     try {
       await streamAgentChat(
-        sessionToken,
-        {
-          message: trimmed,
-          threadId,
-          timezone: userTimezone,
-        },
+        token,
+        { message: value, threadId },
         (event) => {
-          if (event.type === "progress" && event.message) {
-            setProgress(event.message);
-          }
-          if (event.type === "token" && event.token) {
-            setProgress(null);
-            setMessages((current) =>
-              current.map((message) =>
-                message.id === assistantId
-                  ? {
-                    ...message,
-                    content: message.content + event.token,
-                  }
-                  : message,
-              ),
-            );
-          }
-
-          if (event.type === "provenance" && event.provenance) {
-            const prov = event.provenance;
-            setMessages((current) =>
-              current.map((message) =>
-                message.id === assistantId
-                  ? {
-                    ...message,
-                    provenances: [...(message.provenances || []), prov],
-                  }
-                  : message,
-              ),
-            );
-          }
-
-          if (event.type === "telemetry" && event.telemetry) {
-            const tel = event.telemetry;
-            setMessages((current) =>
-              current.map((message) =>
-                message.id === assistantId
-                  ? {
-                    ...message,
-                    telemetry: tel,
-                  }
-                  : message,
-              ),
-            );
-          }
-
+          if (controller.signal.aborted) return;
           if (event.type === "error") {
-            setProgress(null);
-            setMessages((current) =>
-              current.map((message) =>
-                message.id === assistantId
+            setError(event.message || "Unable to finish the request.");
+            return;
+          }
+          if (
+            (event.type === "started" || event.type === "progress") &&
+            event.message
+          ) {
+            setTrace((t) => [
+              ...t,
+              event
+                .message!.replace(/^Executing /, "")
+                .replace(/([a-z])([A-Z])/g, "$1 $2"),
+            ]);
+          }
+          if (event.type === "token" || event.provenance || event.telemetry)
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === id
                   ? {
-                    ...message,
-                    content:
-                      message.content ||
-                      event.message ||
-                      "The assistant encountered an error. Please try again.",
-                  }
-                  : message,
+                      ...m,
+                      content: m.content + (event.token || ""),
+                      telemetry: event.telemetry || m.telemetry,
+                      provenance: event.provenance
+                        ? [...(m.provenance || []), event.provenance]
+                        : m.provenance,
+                    }
+                  : m,
               ),
             );
-          }
         },
         controller.signal,
       );
-
-      refreshThreads();
-    } catch (err: any) {
-      if (err?.name !== "AbortError") {
-        setMessages((current) => [
-          ...current,
-          {
-            id: crypto.randomUUID(),
-            role: "system",
-            content: err?.message || "Could not reach the assistant API.",
-          },
-        ]);
-      }
+    } catch (e) {
+      if (!controller.signal.aborted) setError(message(e));
     } finally {
+      if (controller.signal.aborted)
+        setTrace((prev) => [
+          ...prev,
+          "Stopped display · check Review for drafts",
+        ]);
+      stream.current = null;
       setRunning(false);
-      setProgress(null);
-      abortControllerRef.current = null;
+      void refreshThreads();
+      void refresh();
     }
   }
-
-  function onSubmit(event: FormEvent) {
-    event.preventDefault();
-    sendMessage(prompt);
-  }
-
-  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === "Enter" && !event.shiftKey) {
-      event.preventDefault();
-      sendMessage(prompt);
-    }
-  }
-
-  const toggleProvExpansion = (msgId: string) => {
-    setExpandedProv((prev) => ({ ...prev, [msgId]: !prev[msgId] }));
-  };
-
-  return (
-    <div className={styles.root}>
-      <aside className={styles.aside}>
-        <div className={styles.brandRow}>
-          <div className={styles.brandLeft}>
-            <div className={styles.brandIcon}>
-              <Video className={styles.brandIconSvg} />
-            </div>
-            <div className={styles.brandText}>
-              <p className={styles.brandTitle}>agentic meet</p>
-              <p className={styles.brandSubtitle}>Verified Assistant</p>
-            </div>
-          </div>
-        </div>
-
-        <div className={styles.topActions}>
-          <Button
-            onClick={startNewChat}
-            variant="outline"
-            className={styles.newChatBtn}
+  const agenda = (
+    <>
+      <div className="row rail-title">
+        Upcoming
+        <button
+          aria-label="Refresh calendar"
+          onClick={() => check(true)}
+          disabled={working}
+        >
+          <RefreshCw className={working ? "animate-spin" : ""} size={16} />
+        </button>
+      </div>
+      {agendaError ? (
+        <p className="notice">{agendaError}</p>
+      ) : !connected ? (
+        <p>
+          {connected === false
+            ? "Connect Google to see upcoming events."
+            : "Checking connection…"}
+        </p>
+      ) : !meetings ? (
+        <p>Loading your calendar…</p>
+      ) : !meetings.length ? (
+        <p>No upcoming meetings.</p>
+      ) : (
+        meetings.map((m, i) => (
+          <a
+            key={m.id}
+            className={"event-row " + ["lilac", "mint", "peach", "blue"][i % 4]}
+            href={m.htmlLink}
+            target="_blank"
+            rel="noreferrer"
           >
-            <MessageSquarePlus className={styles.newChatIcon} />
-            New Chat
-          </Button>
-          {connections}
-        </div>
-        <Separator className={styles.separator} />
-        <div className={styles.chatsSection}>
-          <p className={styles.chatsTitle}>Chats</p>
-          <ScrollArea className={styles.chatsScroll}>
-            {threads.length === 0 ? (
-              <p className={styles.chatsEmpty}>
-                No conversations yet. Ask a question to begin.
-              </p>
-            ) : (
-              <div className={styles.threadList}>
-                {threads.map((thread) => {
-                  const active = thread.id === threadId;
-                  const isDeleting = deletingThreadId === thread.id;
-
-                  return (
-                    <div
-                      key={thread.id}
-                      className={cn(
-                        "group relative flex items-center justify-between rounded-xl transition-all border",
-                        active
-                          ? "border-[rgb(var(--lp-green))]/35 bg-[rgb(var(--lp-green))]/[0.08] text-white shadow-xs"
-                          : "border-transparent hover:border-white/10 hover:bg-white/[0.04] text-[var(--lp-mute)] hover:text-white",
-                      )}
-                    >
-                      <button
-                        type="button"
-                        disabled={running || loadingThread || isDeleting}
-                        onClick={() => resumeThread(thread.id)}
-                        className="flex min-w-0 flex-1 flex-col px-3 py-2.5 text-left disabled:opacity-50"
-                      >
-                        <span className={styles.threadTitle}>
-                          {thread.title}
-                        </span>
-                        <span className={styles.threadTime}>
-                          {new Date(thread.updatedAt).toLocaleDateString(undefined, {
-                            month: "short",
-                            day: "numeric",
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        title="Delete chat"
-                        aria-label="Delete chat"
-                        disabled={isDeleting || running}
-                        onClick={(e) => handleDeleteThread(thread.id, e)}
-                        className={cn(
-                          "mr-2 flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-all",
-                          "hover:bg-destructive/15 hover:text-destructive",
-                          "opacity-0 group-hover:opacity-100 focus:opacity-100",
-                          isDeleting && "opacity-100 cursor-not-allowed",
-                        )}
-                      >
-                        {isDeleting ? (
-                          <LoaderCircle className="size-3.5 animate-spin text-destructive" />
-                        ) : (
-                          <Trash2 className="size-3.5" />
-                        )}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </ScrollArea>
-        </div>
-        <Separator className={styles.separator} />
-
-        <div className={styles.footer}>{footer}</div>
-      </aside >
-
-    <section className={styles.main}>
-      <header className={styles.header}>
-        <div className={styles.headerLeft}>
-          <div>
-            <p className={styles.headerTitle}>Google Calendar Assistant</p>
-            <p className={styles.headerSubtitle}>
-              Verified AI Scheduling & Meet Integration
-            </p>
-          </div>
-        </div>
-        <div className={styles.timezonePill}>
-          <Clock className="size-3.5 text-primary" />
-          <span>{userTimezone}</span>
-        </div>
+            <b>{m.title}</b>
+            <span>
+              {m.start?.length === 10
+                ? m.start + " · All day"
+                : m.start
+                  ? datetime(m.start)
+                  : "Time not set"}
+            </span>
+          </a>
+        ))
+      )}
+    </>
+  );
+  return (
+    <div className="desk">
+      <Landscape />
+      <header className="row">
+        <button
+          className="hamburger"
+          aria-label="Open conversations"
+          onClick={() => showMenu(true)}
+        >
+          <Menu size={22} />
+        </button>
+        <Brand />
+        <span className="tz">{zone().replaceAll("_", " ")}</span>
+        <button
+          className={"google " + (connected ? "online" : "")}
+          disabled={working}
+          onClick={async () => {
+            try {
+              setWorking(true);
+              await connectCalendar(token);
+            } catch (e) {
+              setWorking(false);
+              setError(message(e));
+            }
+          }}
+          title={connected ? "Reconnect Google" : "Connect Google"}
+        >
+          {connected ? <Check size={15} /> : <Plus size={15} />}
+          {connected ? "Connected" : "Connect Google"}
+        </button>
       </header>
-
-      <div className={styles.chatColumn}>
-        <ScrollArea className={styles.messagesScroll}>
-          <div className={styles.messagesInner}>
-            {showEmpty ? (
-              <div className={styles.emptyState}>
-                <div className={styles.emptyIcon}>
-                  <Sparkles className={styles.emptyIconSvg} />
-                </div>
-                <h2 className={styles.emptyTitle}>Meeting Assistant</h2>
-                <p className={styles.emptyCopy}>{WELCOME}</p>
-                <div className={styles.suggestions}>
-                  {SUGGESTIONS.map((currentSuggestionItem) => (
-                    <Button
-                      key={currentSuggestionItem}
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => sendMessage(currentSuggestionItem)}
-                      className={styles.suggestionBtn}
-                      disabled={running || loadingThread}
-                    >
-                      {currentSuggestionItem}
-                    </Button>
-                  ))}
-                </div>
+      <div className="workspace">
+        {menu && (
+          <button
+            className="scrim"
+            aria-label="Close conversations"
+            onClick={() => showMenu(false)}
+          />
+        )}
+        <aside className={"history " + (menu ? "show" : "")}>
+          <div className="row">
+            <button
+              className="secondary"
+              onClick={newChat}
+              disabled={running || loading}
+            >
+              <Plus size={17} />
+              New chat
+            </button>
+            <button
+              className="hamburger"
+              aria-label="Close"
+              onClick={() => showMenu(false)}
+            >
+              <X size={18} />
+            </button>
+          </div>
+          <h3>Conversations</h3>
+          <div className="thread-list">
+            {!threads.length && <p>Your chats will appear here.</p>}
+            {threads.map((t) => (
+              <div className="row" key={t.id} data-active={thread === t.id}>
+                <button
+                  disabled={running || loading}
+                  onClick={() => resume(t.id)}
+                >
+                  {t.title}
+                </button>
+                <button
+                  disabled={running || loading}
+                  aria-label={"Delete " + t.title}
+                  onClick={() => remove(t.id)}
+                >
+                  <Trash2 size={14} />
+                </button>
               </div>
-            ) : (
-              <div className={styles.messageList}>
-                {loadingThread ? (
-                  <div className={styles.statusRow}>
-                    <LoaderCircle className={styles.statusIconSm} />
-                    Loading chat...
+            ))}
+          </div>
+          <div className="row user">
+            <span>{name.slice(0, 1).toUpperCase()}</span>
+            <b>{name}</b>
+            <button title="Sign out" aria-label="Sign out" onClick={onLogout}>
+              <LogOut size={16} />
+            </button>
+          </div>
+        </aside>
+        <main className="desk-main">
+          <nav aria-label="Workspace">
+            {tabs.map((t, i) => {
+              const Icon = icons[i];
+              return (
+                <button key={t} aria-pressed={tab === t} onClick={() => go(t)}>
+                  <Icon size={16} />
+                  {t}
+                  {t === "Review" && pending.length > 0 && (
+                    <b>{pending.length}</b>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+          {error && (
+            <div role="alert" className="notice row">
+              {error}
+              <button onClick={() => setError("")} aria-label="Dismiss">
+                <X size={14} />
+              </button>
+            </div>
+          )}
+          {actionError && <p className="notice">{actionError}</p>}
+          {tab === "Assistant" ? (
+            <>
+              <div className="messages">
+                {loading ? (
+                  <p>Opening conversation…</p>
+                ) : !messages.length ? (
+                  <div className="welcome">
+                    <Star />
+                    <h1>What’s on your mind?</h1>
+                    <p>Ask about your day or plan your next meeting.</p>
+                    <div>
+                      {prompts.map((s, i) => {
+                        const Icon = [Clock, Users, CalendarDays][i];
+                        return (
+                          <button
+                            key={s}
+                            onClick={() => {
+                              setText(s);
+                              prompt.current?.focus();
+                            }}
+                          >
+                            <Icon size={17} />
+                            {s}
+                            <ChevronRight size={15} />
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 ) : (
-                  messages.map((message) => {
-                    if (message.id === "welcome" && messages.length > 1) {
-                      return null;
-                    }
-
-                    return (
-                      <div
-                        key={message.id}
-                        className={cn(
-                          styles.messageRow,
-                          message.role === "user"
-                            ? styles.messageRowUser
-                            : styles.messageRowAssistant,
-                        )}
-                      >
-                        <div
-                          className={cn(
-                            styles.bubble,
-                            message.role === "user" && styles.bubbleUser,
-                            message.role === "assistant" &&
-                            styles.bubbleAssistant,
-                            message.role === "system" && styles.bubbleSystem,
-                          )}
-                        >
-                          {!message.content && running ? (
-                            <span className={styles.thinking}>
-                              <LoaderCircle className={styles.statusIconSm} />
-                              Thinking...
-                            </span>
-                          ) : message.role === "user" ? (
-                            <p className={styles.userText}>
-                              {message.content}
-                            </p>
-                          ) : (
+                  messages.map(
+                    (m) =>
+                      m.content && (
+                        <article key={m.id} className={"msg " + m.role}>
+                          {m.role === "assistant" && <Star />}
+                          <div>
                             <MarkdownMessage
-                              content={message.content}
-                              tone={
-                                message.role === "system"
-                                  ? "system"
-                                  : "assistant"
-                              }
+                              content={m.content}
+                              tone={m.role}
                             />
-                          )}
-                        </div>
-
-                        {/* Source Provenance & Observability Badges */}
-                        {message.role === "assistant" &&
-                          ((message.provenances && message.provenances.length > 0) ||
-                            message.telemetry) && (
-                              <div className={styles.provenanceWrap}>
-                                {message.provenances?.map((prov, i) => (
-                                  <button
-                                    key={i}
-                                    type="button"
-                                    onClick={() => toggleProvExpansion(message.id)}
-                                    className={cn(
-                                      prov.sourceType === "calendar_api"
-                                        ? styles.provenanceBadge
-                                        : styles.provenanceCalculatedBadge,
-                                      "cursor-pointer hover:opacity-80 transition-opacity",
-                                    )}
-                                  >
-                                    <ShieldCheck className="size-3" />
-                                    <span>
-                                      {prov.verificationStatus === "verified_calendar_fact"
-                                        ? "Verified via Calendar API"
-                                        : "Calculated Availability"}
-                                    </span>
-                                    {expandedProv[message.id] ? (
-                                      <ChevronUp className="size-3" />
-                                    ) : (
-                                      <ChevronDown className="size-3" />
-                                    )}
-                                  </button>
+                            {m.telemetry || m.provenance?.length ? (
+                              <details>
+                                <summary>Sources and run details</summary>
+                                {m.provenance?.map((p, i) => (
+                                  <p key={i}>
+                                    {p.evidenceSummary || p.toolName}
+                                  </p>
                                 ))}
-
-                                {message.telemetry && (
-                                  <span className={styles.telemetryBadge}>
-                                    <Zap className="size-3 text-amber-500" />
-                                    <span>
-                                      {message.telemetry.totalDurationMs
-                                        ? `${message.telemetry.totalDurationMs}ms`
-                                        : "streaming"}
-                                      {message.telemetry.estimatedCostUsd !== undefined
-                                        ? ` • ~$${message.telemetry.estimatedCostUsd.toFixed(4)}`
-                                        : ""}
-                                    </span>
-                                  </span>
+                                {m.telemetry && (
+                                  <p>
+                                    {m.telemetry.model} ·{" "}
+                                    {m.telemetry.totalDurationMs} ms ·{" "}
+                                    {m.telemetry.outputTokens} output tokens
+                                    (estimated)
+                                  </p>
                                 )}
-
-                                {expandedProv[message.id] && message.provenances && (
-                                  <div className="w-full mt-2 rounded-xl border hairline bg-black/60 p-3 text-xs text-[var(--lp-mute)] font-mono space-y-2">
-                                    {message.provenances.map((prov, idx) => (
-                                      <div key={idx} className="border-b hairline pb-2 last:border-0 last:pb-0">
-                                        <div className="flex items-center gap-1.5 font-medium text-white">
-                                          <CheckCircle2 className="size-3 text-[rgb(var(--lp-green))]" />
-                                          <span>Evidence: {prov.toolName || "Calendar"}</span>
-                                        </div>
-                                        <p className="mt-1 text-[11px] text-[var(--lp-mute)]">
-                                          {prov.evidenceSummary}
-                                        </p>
-                                        {prov.eventId && (
-                                          <p className="mt-0.5 text-[10px] text-[var(--lp-mute)]/70">
-                                            Event ID: {prov.eventId}
-                                          </p>
-                                        )}
-                                      </div>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                        </div>
-                      );
-                    })
-                  )}
-
-                  {progress ? (
-                    <div className={styles.statusRow}>
-                      <LoaderCircle className={styles.statusIconSm} />
-                      {progress}
-                    </div>
-                  ) : null}
-                  <div ref={bottomRef} />
+                              </details>
+                            ) : null}
+                          </div>
+                        </article>
+                      ),
+                  )
+                )}
+                {!!trace.length && (
+                  <div className="steps" aria-live="polite">
+                    {trace.map((v, i) => (
+                      <span key={i}>{v}</span>
+                    ))}
+                  </div>
+                )}
+                {running && <p className="thinking">Working…</p>}
+                <div ref={end} />
+              </div>
+              {pending.length > 0 && (
+                <button
+                  className="pending-link row"
+                  onClick={() => go("Review")}
+                >
+                  {pending.length} awaiting approval <ArrowRight size={14} />
+                </button>
+              )}
+              <div className="composer">
+                <textarea
+                  rows={2}
+                  maxLength={5000}
+                  aria-label="Message assistant"
+                  ref={prompt}
+                  placeholder="Ask about your calendar…"
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (
+                      e.key === "Enter" &&
+                      !e.shiftKey &&
+                      !e.nativeEvent.isComposing
+                    ) {
+                      e.preventDefault();
+                      void send();
+                    }
+                  }}
+                />
+                <div className="row">
+                  <Voice
+                    disabled={running || loading}
+                    onError={setError}
+                    onText={(v) => setText((t) => (t + " " + v).trim())}
+                  />
+                  <button
+                    className="send"
+                    onClick={() =>
+                      running ? stream.current?.abort() : void send()
+                    }
+                    disabled={!running && (!text.trim() || loading)}
+                    aria-label={running ? "Stop response" : "Send message"}
+                  >
+                    {running ? <Square size={15} /> : <ArrowUp size={19} />}
+                  </button>
                 </div>
+              </div>
+              <p className="hint">
+                You approve every change before it happens.
+              </p>
+            </>
+          ) : (
+            <div className="tab-body" key={tab}>
+              {tab === "Agenda" ? (
+                agenda
+              ) : tab === "Review" ? (
+                <>
+                  <div className="row rail-title">
+                    Review & activity
+                    <button
+                      aria-label="Refresh actions"
+                      onClick={() => refresh()}
+                    >
+                      <RefreshCw size={16} />
+                    </button>
+                  </div>
+                  <p>
+                    Times shown in {zone()}. Drafts expire after 30 minutes.
+                  </p>
+                  {!actions.length && !actionError && (
+                    <div className="empty">
+                      <Inbox size={36} />
+                      <h3>All caught up</h3>
+                      <p>
+                        Your invitations, changes and emails will appear here.
+                      </p>
+                    </div>
+                  )}
+                  {actions.map((a) => (
+                    <ActionCard
+                      key={a.id}
+                      action={a}
+                      decide={decide}
+                      busy={changing}
+                    />
+                  ))}
+                </>
+              ) : (
+                <DraftForm
+                  email={tab === "Email"}
+                  token={token}
+                  onDraft={() => go("Review")}
+                />
               )}
             </div>
-          </ScrollArea>
-
-          <div className={styles.composerWrap}>
-            <form onSubmit={onSubmit} className={styles.composerForm}>
-              <Textarea
-                value={prompt}
-                onChange={(event) => setPrompt(event.target.value)}
-                rows={1}
-                onKeyDown={onKeyDown}
-                disabled={running}
-                placeholder="Ask about your calendar, find free slots, or schedule a Meet..."
-                className={styles.composerInput}
-              />
-              {running ? (
-                <Button
-                  type="button"
-                  size="icon"
-                  onClick={handleStopGenerating}
-                  className={styles.stopBtn}
-                  aria-label="Stop Generating"
-                  title="Stop Generating"
-                >
-                  <X className={styles.sendIcon} />
-                </Button>
-              ) : (
-                <Button
-                  type="submit"
-                  size="icon"
-                  disabled={!prompt.trim() || running}
-                  className={styles.sendBtn}
-                  aria-label="Send Message"
-                >
-                  <ArrowUp className={styles.sendIcon} />
-                </Button>
-              )}
-            </form>
-          </div>
-        </div>
-      </section>
+          )}
+        </main>
+        <aside className="agenda">
+          <button className="queue" onClick={() => go("Review")}>
+            <span className="row">
+              <Inbox size={17} />
+              Review <ChevronRight size={16} />
+            </span>
+            <b>{pending.length} pending</b>
+            <span>{open.length - pending.length} approved or running</span>
+          </button>
+          {agenda}
+        </aside>
+      </div>
     </div>
-          );
+  );
 }
-
-          export default ChatPanel;

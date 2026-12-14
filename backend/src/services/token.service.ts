@@ -18,7 +18,7 @@ export async function getCalendarAccessToken(authUserId: string) {
 
   if (!accessToken) {
     throw new Error(
-      "Calender access token is not present, please check or reconnect",
+      "Reconnect Google Calendar to continue",
     );
   }
 

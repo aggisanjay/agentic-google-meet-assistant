@@ -21,7 +21,10 @@ export function isValidIanaTimezone(timeZone?: string | null): boolean {
 /**
  * Resolves a valid IANA timezone or falls back gracefully.
  */
-export function resolveTimezone(requested?: string | null, fallback = DEFAULT_FALLBACK_TIMEZONE): string {
+export function resolveTimezone(
+  requested?: string | null,
+  fallback = DEFAULT_FALLBACK_TIMEZONE,
+): string {
   if (requested && isValidIanaTimezone(requested)) {
     return requested.trim();
   }
@@ -53,42 +56,34 @@ export function getDayBoundsInTimezone(
 ): { startIso: string; endIso: string; formattedDate: string } {
   const targetTz = resolveTimezone(timeZone);
 
-  // Format year, month, day in target timezone
   const formatter = new Intl.DateTimeFormat("en-CA", {
     timeZone: targetTz,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
   });
-  const formattedDate = formatter.format(referenceDate); // YYYY-MM-DD in target timezone
-
-  // Determine target timezone offset at midnight of that day
-  // To avoid ambiguous transitions, we create a reference UTC point and compute the target day bounds
-  const [yearStr, monthStr, dayStr] = formattedDate.split("-");
-  const year = parseInt(yearStr, 10);
-  const month = parseInt(monthStr, 10);
-  const day = parseInt(dayStr, 10);
-
-  // Construct start of day and end of day in target timezone
-  // We determine the offset at noon to find the day's base offset
-  const midDayUtc = new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
-  const offsetStr = getTimezoneOffsetString(midDayUtc, targetTz);
-
-  // Parse offset in minutes
-  let offsetMinutes = 0;
-  if (offsetStr !== "Z") {
-    const match = offsetStr.match(/^([+-])(\d{2}):(\d{2})$/);
-    if (match) {
-      const sign = match[1] === "+" ? 1 : -1;
-      const hours = parseInt(match[2], 10);
-      const mins = parseInt(match[3], 10);
-      offsetMinutes = sign * (hours * 60 + mins);
-    }
+  function localDay(ms: number) {
+    const parts = Object.fromEntries(
+      formatter.formatToParts(ms).map((p) => [p.type, p.value]),
+    );
+    return parts.year + "-" + parts.month + "-" + parts.day;
   }
-
-  // 00:00:00 in target timezone converted to UTC Date
-  const startUtcMs = Date.UTC(year, month - 1, day, 0, 0, 0, 0) - offsetMinutes * 60 * 1000;
-  const endUtcMs = Date.UTC(year, month - 1, day, 23, 59, 59, 999) - offsetMinutes * 60 * 1000;
+  const ref = referenceDate.getTime();
+  const formattedDate = localDay(ref);
+  // Look up each boundary independently. A local day may span 23 or 25 hours.
+  function boundary(low: number, high: number, after: boolean) {
+    while (high - low > 1) {
+      const mid = Math.floor((low + high) / 2);
+      const current = localDay(mid);
+      if (after ? current > formattedDate : current >= formattedDate)
+        high = mid;
+      else low = mid;
+    }
+    return high;
+  }
+  const range = 36 * 3600000;
+  const startUtcMs = boundary(ref - range, ref, false);
+  const endUtcMs = boundary(ref, ref + range, true) - 1;
 
   return {
     startIso: new Date(startUtcMs).toISOString(),
@@ -129,10 +124,16 @@ export function validateTimeRange(
   const endDate = new Date(endIso);
 
   if (isNaN(startDate.getTime())) {
-    return { valid: false, error: `Invalid startIso datetime format: "${startIso}"` };
+    return {
+      valid: false,
+      error: `Invalid startIso datetime format: "${startIso}"`,
+    };
   }
   if (isNaN(endDate.getTime())) {
-    return { valid: false, error: `Invalid endIso datetime format: "${endIso}"` };
+    return {
+      valid: false,
+      error: `Invalid endIso datetime format: "${endIso}"`,
+    };
   }
 
   if (startDate.getTime() >= endDate.getTime()) {
@@ -144,7 +145,9 @@ export function validateTimeRange(
     };
   }
 
-  const durationMinutes = Math.round((endDate.getTime() - startDate.getTime()) / (1000 * 60));
+  const durationMinutes = Math.round(
+    (endDate.getTime() - startDate.getTime()) / (1000 * 60),
+  );
   const isPast = endDate.getTime() < now.getTime();
 
   return {
@@ -165,10 +168,14 @@ export function doIntervalsOverlap(
   start2: Date | string,
   end2: Date | string,
 ): boolean {
-  const s1 = typeof start1 === "string" ? new Date(start1).getTime() : start1.getTime();
-  const e1 = typeof end1 === "string" ? new Date(end1).getTime() : end1.getTime();
-  const s2 = typeof start2 === "string" ? new Date(start2).getTime() : start2.getTime();
-  const e2 = typeof end2 === "string" ? new Date(end2).getTime() : end2.getTime();
+  const s1 =
+    typeof start1 === "string" ? new Date(start1).getTime() : start1.getTime();
+  const e1 =
+    typeof end1 === "string" ? new Date(end1).getTime() : end1.getTime();
+  const s2 =
+    typeof start2 === "string" ? new Date(start2).getTime() : start2.getTime();
+  const e2 =
+    typeof end2 === "string" ? new Date(end2).getTime() : end2.getTime();
 
   return s1 < e2 && s2 < e1;
 }

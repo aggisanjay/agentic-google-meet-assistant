@@ -1,19 +1,61 @@
 import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
 import {
-  cancelMeeting,
   checkAvailabilityAndConflicts,
-  createMeeting,
   listUpcomingMeetings,
-  rescheduleMeeting,
   searchMeetings,
 } from "./calendar.service.js";
+
+import { propose } from "./actions.js";
+import { findTeamSlots, PlanningError, windowSchema } from "./planning.js";
+import {
+  createInput,
+  moveInput,
+  cancelInput,
+  emailInput,
+  type Draft,
+} from "./proposals.js";
+
+const operations = {
+  propose,
+  findTeamSlots,
+  listUpcomingMeetings,
+  searchMeetings,
+  checkAvailabilityAndConflicts,
+};
+function failure(e: unknown) {
+  return {
+    success: false,
+    error:
+      e instanceof PlanningError
+        ? e.message
+        : "Unable to verify this request. Check the connection and details.",
+  };
+}
 
 const isoDateTimeSchema = z
   .string()
   .describe("ISO-8601 formatted datetime string (e.g. 2026-10-23T10:00:00Z)");
 
-export function createCalendarTools(authUserId: string, defaultTimezone = "UTC") {
+export function createCalendarTools(
+  authUserId: string,
+  defaultTimezone = "UTC",
+  services = operations,
+) {
+  async function stage(draft: Draft) {
+    try {
+      const item = await services.propose(authUserId, draft);
+      return {
+        success: true,
+        status: "pending",
+        actionId: item.id,
+        unknown: item.payload.unknown,
+        info: "Awaiting approval in Review. Nothing has been sent or changed.",
+      };
+    } catch (e) {
+      return failure(e);
+    }
+  }
   return {
     listUpcomingMeetings: createTool({
       id: "listUpcomingMeetings",
@@ -24,17 +66,27 @@ export function createCalendarTools(authUserId: string, defaultTimezone = "UTC")
         todayOnly: z
           .boolean()
           .optional()
-          .describe("If true, calculates day boundaries strictly in user's timezone"),
+          .describe(
+            "If true, calculates day boundaries strictly in user's timezone",
+          ),
         timezone: z
           .string()
           .optional()
-          .describe("IANA timezone identifier, e.g. America/New_York, Asia/Kolkata"),
+          .describe(
+            "IANA timezone identifier, e.g. America/New_York, Asia/Kolkata",
+          ),
         timeMin: isoDateTimeSchema.optional(),
         timeMax: isoDateTimeSchema.optional(),
       }),
-      execute: async ({ maxResults, todayOnly, timezone, timeMin, timeMax }) => {
+      execute: async ({
+        maxResults,
+        todayOnly,
+        timezone,
+        timeMin,
+        timeMax,
+      }) => {
         try {
-          const meetings = await listUpcomingMeetings({
+          const meetings = await services.listUpcomingMeetings({
             authUserId,
             maxResults,
             todayOnly,
@@ -46,7 +98,8 @@ export function createCalendarTools(authUserId: string, defaultTimezone = "UTC")
         } catch (error: any) {
           return {
             success: false,
-            error: error?.message || "Failed to list meetings from Google Calendar",
+            error:
+              error?.message || "Failed to list meetings from Google Calendar",
           };
         }
       },
@@ -54,16 +107,20 @@ export function createCalendarTools(authUserId: string, defaultTimezone = "UTC")
 
     searchMeetings: createTool({
       id: "searchMeetings",
-      description: "Search Google Calendar events by title, description, or attendee keywords.",
+      description:
+        "Search Google Calendar events by title, description, or attendee keywords.",
       inputSchema: z.object({
-        query: z.string().min(1).describe("Search text or attendee name/email to match"),
+        query: z
+          .string()
+          .min(1)
+          .describe("Search text or attendee name/email to match"),
         timeMin: isoDateTimeSchema.optional(),
         timeMax: isoDateTimeSchema.optional(),
         maxResults: z.number().int().min(1).max(25).optional(),
       }),
       execute: async ({ query, timeMin, timeMax, maxResults }) => {
         try {
-          const results = await searchMeetings({
+          const results = await services.searchMeetings({
             authUserId,
             query,
             timeMin,
@@ -90,7 +147,7 @@ export function createCalendarTools(authUserId: string, defaultTimezone = "UTC")
       }),
       execute: async ({ startIso, endIso }) => {
         try {
-          const result = await checkAvailabilityAndConflicts({
+          const result = await services.checkAvailabilityAndConflicts({
             authUserId,
             startIso,
             endIso,
@@ -105,90 +162,47 @@ export function createCalendarTools(authUserId: string, defaultTimezone = "UTC")
       },
     }),
 
+    findTeamSlots: createTool({
+      id: "findTeamSlots",
+      description:
+        "Find up to sixteen weekday openings between 9 and 5 in the user's time zone across everyone’s calendars. Report unverified guests.",
+      inputSchema: windowSchema,
+      execute: async (input) => {
+        try {
+          return {
+            success: true,
+            ...(await services.findTeamSlots(authUserId, input)),
+          };
+        } catch (e) {
+          return failure(e);
+        }
+      },
+    }),
     createMeeting: createTool({
       id: "createMeeting",
       description:
-        "Create a Google Calendar event. Adds a Google Meet link by default. Automatically checks for duplicate events.",
-      inputSchema: z.object({
-        title: z.string().min(1).describe("Meeting subject/summary"),
-        startIso: isoDateTimeSchema,
-        endIso: isoDateTimeSchema,
-        attendeeEmails: z
-          .array(z.string().email("Invalid attendee email address"))
-          .optional()
-          .describe("Valid email addresses of invitees to send Google Calendar invitations to"),
-        description: z.string().optional().describe("Meeting description or agenda notes"),
-        addGoogleMeet: z
-          .boolean()
-          .optional()
-          .describe("Default true. Set false to skip Google Meet video conferencing"),
-        idempotencyKey: z
-          .string()
-          .optional()
-          .describe("Optional unique idempotency token to prevent duplicate creation on retry"),
-      }),
-      execute: async (input) => {
-        try {
-          const result = await createMeeting({
-            authUserId,
-            ...input,
-          });
-          return { success: true, meeting: result };
-        } catch (error: any) {
-          return {
-            success: false,
-            error: error?.message || "Failed to create meeting on Google Calendar",
-          };
-        }
-      },
+        "Prepare an invitation and agenda for review. Does not book.",
+      inputSchema: createInput,
+      execute: async (input) => stage({ ...input, kind: "create" }),
     }),
-
     rescheduleMeeting: createTool({
       id: "rescheduleMeeting",
-      description:
-        "Move an existing event to a new start and end time. Verifies the event exists before updating.",
-      inputSchema: z.object({
-        eventId: z.string().min(1).describe("Google Calendar event ID to reschedule"),
-        startIso: isoDateTimeSchema,
-        endIso: isoDateTimeSchema,
-      }),
-      execute: async (input) => {
-        try {
-          const result = await rescheduleMeeting({
-            authUserId,
-            ...input,
-          });
-          return { success: true, meeting: result };
-        } catch (error: any) {
-          return {
-            success: false,
-            error: error?.message || "Failed to reschedule meeting",
-          };
-        }
-      },
+      description: "Prepare a time change for a specific event for review.",
+      inputSchema: moveInput,
+      execute: async (input) => stage({ ...input, kind: "move" }),
     }),
-
     cancelMeeting: createTool({
       id: "cancelMeeting",
+      description: "Prepare a cancellation for review.",
+      inputSchema: cancelInput,
+      execute: async (input) => stage({ ...input, kind: "cancel" }),
+    }),
+    draftEmail: createTool({
+      id: "draftEmail",
       description:
-        "Cancel a Google Calendar event by ID. Verifies event existence before deletion and sends updates to invitees.",
-      inputSchema: z.object({
-        eventId: z.string().min(1).describe("Google Calendar event ID to cancel"),
-      }),
-      execute: async (input) => {
-        try {
-          const result = await cancelMeeting({
-            authUserId,
-            ...input,
-          });
-          return { success: true, ...result };
-        } catch (error: any) {
-          return {
-            success: false,
-            error: error?.message || "Failed to cancel meeting",
-          };
-        }
-      },
+        "Draft a separate Gmail message for review, optionally for later delivery. Only when explicitly requested.",
+      inputSchema: emailInput,
+      execute: async (input) => stage({ ...input, kind: "email" }),
     }),
   };
 }
