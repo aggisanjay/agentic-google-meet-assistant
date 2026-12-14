@@ -10,7 +10,7 @@ An AI executive assistant for Google Calendar, Meet and optional Gmail follow-up
 4. Open **Review**. Verify the guests, local time, agenda, Meet setting and any guests whose availability is unknown. Discard or approve the draft.
 5. Track the actual result in Review. Invitations use Calendar updates. For a separate follow-up, use **Email** with an optional delivery time.
 
-The landing page uses a labeled example with no network writes. The dashboard uses authenticated APIs. Speech recognition depends on browser support and may send audio to the browser vendor. Dictation only fills the input.
+The new client pauses chat when Review is unavailable and uses a separate chat route to avoid contacting an older backend with direct write tools. The landing page uses a labeled example with no network writes. The dashboard uses authenticated APIs. Speech recognition depends on browser support and may send audio to the browser vendor. Dictation only fills the input.
 
 ## Set up
 
@@ -95,7 +95,7 @@ Use a Descope bearer session on all `/api` routes. Unauthenticated health endpoi
 | --- | --- |
 | `GET /api/connections` | Connection state |
 | `POST /api/connections/connect`, `POST /api/connections/refresh-status` | Google authorization and status refresh |
-| `POST /api/agent/chat` | Stream messages, tool activity and source details |
+| `POST /api/agent/reviewed-chat` (also `/api/agent/chat` for existing clients) | Stream messages, tool activity and source details |
 | `GET /api/agent/threads`, `GET/DELETE /api/agent/threads/:threadId` | Conversation history |
 | `GET /api/assistant/agenda` | Upcoming events |
 | `POST /api/assistant/slots` | Time-window and guest availability |

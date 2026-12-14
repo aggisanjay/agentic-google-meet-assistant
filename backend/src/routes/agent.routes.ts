@@ -69,7 +69,9 @@ agentRoutes.delete("/threads/:threadId", async (req, res) => {
   }
 });
 
-agentRoutes.post("/chat", async (req, res) => {
+// A distinct route makes mixed frontend/backend deployments fail closed.
+// Older clients keep /chat, which uses the same proposal-only tools.
+agentRoutes.post(["/chat", "/reviewed-chat"], async (req, res) => {
   const parsed = chatSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid chat body", details: parsed.error.issues });
