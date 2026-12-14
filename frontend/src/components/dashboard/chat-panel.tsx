@@ -76,6 +76,7 @@ export default function ChatPanel({
   const [error, setError] = useState("");
   const [agendaError, setAgendaError] = useState("");
   const [actionError, setActionError] = useState("");
+  const [canReview, setCanReview] = useState(false);
   const [changing, setChanging] = useState(false);
   const [running, setRunning] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -107,11 +108,19 @@ export default function ChatPanel({
     try {
       const data = await request<{ actions: Action[] }>(token, "actions");
       if (n === requestNo.current) {
+        if (!Array.isArray(data.actions))
+          throw new Error("Invalid action history");
+        setCanReview(true);
         setActions(data.actions);
         setActionError("");
       }
     } catch (e) {
-      if (n === requestNo.current) setActionError(message(e));
+      if (n === requestNo.current) {
+        setCanReview(false);
+        setActionError(
+          "Chat is paused until Review is available. Check the backend connection and refresh Review.",
+        );
+      }
     }
   }, [token]);
   const check = useCallback(
@@ -227,7 +236,7 @@ export default function ChatPanel({
   }
   async function send() {
     const value = text.trim();
-    if (!value || running || loading) return;
+    if (!value || running || loading || !canReview) return;
     const threadId = thread || crypto.randomUUID(),
       id = crypto.randomUUID();
     setThread(threadId);
@@ -563,7 +572,9 @@ export default function ChatPanel({
                     onClick={() =>
                       running ? stream.current?.abort() : void send()
                     }
-                    disabled={!running && (!text.trim() || loading)}
+                    disabled={
+                      !running && (!canReview || !text.trim() || loading)
+                    }
                     aria-label={running ? "Stop response" : "Send message"}
                   >
                     {running ? <Square size={15} /> : <ArrowUp size={19} />}
