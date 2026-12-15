@@ -304,7 +304,7 @@ export function ActionCard({
       {(p.description || p.body) && (
         <div className="copy">{p.body || p.description}</div>
       )}
-      {!!p.unknown?.length && (
+      {pending && !!p.unknown?.length && (
         <p className="notice">
           Availability unverified for {p.unknown.join(", ")}. Approval still
           invites them.

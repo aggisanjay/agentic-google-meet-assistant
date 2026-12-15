@@ -6,7 +6,7 @@ import {
   searchMeetings,
 } from "./calendar.service.js";
 
-import { propose } from "./actions.js";
+import { history, propose } from "./actions.js";
 import { findTeamSlots, PlanningError, windowSchema } from "./planning.js";
 import {
   createInput,
@@ -18,6 +18,7 @@ import {
 
 const operations = {
   propose,
+  history,
   findTeamSlots,
   listUpcomingMeetings,
   searchMeetings,
@@ -203,6 +204,36 @@ export function createCalendarTools(
         "Draft a separate Gmail message for review, optionally for later delivery. Only when explicitly requested.",
       inputSchema: emailInput,
       execute: async (input) => stage({ ...input, kind: "email" }),
+    }),
+    listReviewActions: createTool({
+      id: "listReviewActions",
+      description:
+        "Check the user's Review queue and recent action history (pending, approved/queued, completed, failed, rejected), including Google Meet and Calendar links once completed.",
+      inputSchema: z.object({
+        limit: z.number().int().min(1).max(20).optional(),
+      }),
+      execute: async ({ limit }) => {
+        try {
+          const rows = await services.history(authUserId);
+          return {
+            success: true,
+            actions: rows.slice(0, limit ?? 10).map((row) => ({
+              id: row.id,
+              status: row.status,
+              kind: row.payload?.kind,
+              title: row.payload?.title || row.payload?.subject,
+              startIso: row.payload?.startIso,
+              endIso: row.payload?.endIso,
+              recipients: row.payload?.to || row.payload?.attendeeEmails,
+              approvedAt: row.approved_at,
+              finishedAt: row.finished_at,
+              outcome: row.outcome,
+            })),
+          };
+        } catch (e) {
+          return failure(e);
+        }
+      },
     }),
   };
 }
